@@ -11,3 +11,6 @@ key.txt
 *.log.*
 *.zip
 icon/*.png
+
+ai_settings.json
+AI_CFG*.json

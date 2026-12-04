@@ -44,6 +44,12 @@ DEFAULTS = {
     "split_orange": 0.0,
 
     "hue_shift": 0.0,     # 全局色相偏移
+
+    # 人像（AI 触发）
+    "face_smooth": 0.0,   # 磨皮 0~100
+    "face_slim": 0.0,     # 瘦脸 0~100
+    "face_eyes": 0.0,     # 放大眼睛 0~100
+    "face_nose": 0.0,     # 缩鼻 0~100
 }
 
 for key in HUES:
@@ -417,6 +423,11 @@ def grade(img_bgr, params=None):
     img = apply_clarity_dehaze(img, p["clarity"], p["dehaze"])
     img = apply_split_toning(img, p.get("split_teal", 0), p.get("split_magenta", 0), p.get("split_orange", 0))
     img = apply_color_grading(img, p)
+
+    # 人像修饰放在最后，避免被其它处理糊掉
+    if any(float(p.get(k, 0) or 0) > 0.5 for k in ("face_smooth", "face_slim", "face_eyes", "face_nose")):
+        import faces
+        img = faces.apply_all(img, p)
     img = apply_vignette(img, p["vignette"])
     img = apply_sharpen(img, p["sharpness"])
     img = apply_grain(img, p["grain"])

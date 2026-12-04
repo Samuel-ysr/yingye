@@ -46,7 +46,17 @@ SYSTEM_PROMPT = """你是专业的风光调色师。把用户的一句话需求�
 """
 
 
-def _load_key():
+SETTINGS_PATH = os.path.join(BASE, "ai_settings.json")
+
+DEFAULT_SETTINGS = {
+    "mode": "rules",                                    # rules | api
+    "base_url": "https://api.deepseek.com",             # 也可填 http://127.0.0.1:11434/v1
+    "model": "deepseek-flash",                          # 本地可填 qwen2.5:3b
+    "key": "",
+}
+
+
+def _file_key():
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if key:
         return key
@@ -57,18 +67,51 @@ def _load_key():
     return ""
 
 
+def load_settings():
+    st = dict(DEFAULT_SETTINGS)
+    if os.path.exists(SETTINGS_PATH):
+        try:
+            with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
+                st.update(json.load(fh))
+        except Exception:
+            pass
+    if not st.get("key"):
+        st["key"] = _file_key()
+    return st
+
+
+def save_settings(patch):
+    st = load_settings()
+    for k in ("mode", "base_url", "model", "key"):
+        if k in patch and patch[k] is not None:
+            st[k] = str(patch[k]).strip()
+    with open(SETTINGS_PATH, "w", encoding="utf-8") as fh:
+        json.dump(st, fh, ensure_ascii=False, indent=2)
+    return st
+
+
+def _load_key():
+    return load_settings().get("key", "").strip()
+
+
+def use_api():
+    st = load_settings()
+    return st.get("mode") == "api" and bool(st.get("key"))
+
+
 def available():
-    return bool(_load_key())
+    return use_api()
 
 
 def ask(text, timeout=25):
     """返回 (params, reason)。失败抛异常。"""
-    key = _load_key()
+    st = load_settings()
+    key = st.get("key", "").strip()
     if not key:
         raise RuntimeError("还没有配置 API key")
 
     payload = {
-        "model": "deepseek-chat",
+        "model": st.get("model") or "deepseek-flash",
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": text},
@@ -77,8 +120,10 @@ def ask(text, timeout=25):
         "max_tokens": 800,
         "response_format": {"type": "json_object"},
     }
+    base = (st.get("base_url") or "https://api.deepseek.com").rstrip("/")
+    url = base + "/chat/completions"
     req = urllib.request.Request(
-        "https://api.deepseek.com/chat/completions",
+        url,
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
@@ -165,11 +210,12 @@ MASK_PROMPT = """你是修图软件的区域判断器。用户会说一句话，
 
 
 def mask_from_llm(text):
-    key = _load_key()
+    st = load_settings()
+    key = st.get("key", "").strip()
     if not key:
         raise RuntimeError("no key")
     payload = {
-        "model": "deepseek-chat",
+        "model": st.get("model") or "deepseek-flash",
         "messages": [
             {"role": "system", "content": MASK_PROMPT},
             {"role": "user", "content": text},
@@ -178,8 +224,10 @@ def mask_from_llm(text):
         "max_tokens": 300,
         "response_format": {"type": "json_object"},
     }
+    base = (st.get("base_url") or "https://api.deepseek.com").rstrip("/")
+    url = base + "/chat/completions"
     req = urllib.request.Request(
-        "https://api.deepseek.com/chat/completions",
+        url,
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
     )
@@ -215,6 +263,31 @@ def analyze(text):
         return {"mode": "global", "params": {}, "reason": "没听清", "hits": []}
 
     has_region = any(w in s for w in REGION_WORDS)
+
+    # 有大模型 key 时，先用它理解（能处理「像宫崎骏那种夏天」这类自由描述）
+    if available():
+        try:
+            if has_region:
+                r = mask_from_llm(s)
+                return {
+                    "mode": "mask",
+                    "type": r["type"],
+                    "geo": r["geo"],
+                    "params": r["params"],
+                    "reason": r.get("reason", "AI 判断的选区"),
+                    "hits": r.get("hits", []),
+                }
+            params, reason = ask(s)
+            params = {k: v for k, v in (params or {}).items() if isinstance(v, (int, float))}
+            return {
+                "mode": "global",
+                "params": params,
+                "reason": reason or "AI 全局调整",
+                "hits": [],
+            }
+        except Exception:
+            pass    # 大模型失败就退回规则
+
     if has_region:
         m = mask_from_text(s)
         return {

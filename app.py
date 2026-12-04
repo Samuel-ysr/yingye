@@ -142,7 +142,8 @@ PAGE = r'''<!doctype html>
   }
 
   /* ============ 手机端（Lightroom Mobile 风格） ============ */
-  #mTop, #mBar, #mSheet, #mMenu, #mCurve, #mSubBar { display: none; }
+  #mTop, #mBar, #mSheet, #mMenu, #mCurve, #mSubBar,
+  #mGrade, #mMix, #mAiCfg { display: none; }
 
   @media (max-width: 900px) {
     body { grid-template-columns: 1fr; grid-template-rows: 52px 1fr 58px;
@@ -392,6 +393,170 @@ PAGE = r'''<!doctype html>
     #mGrade .mcTop .t { font-size: 14px; }
     #mGrade .gtab { padding: 5px 12px; font-size: 11px; }
   }
+
+  /* 分级 / 混色：与分类标签区分 */
+  @media (max-width: 900px) {
+    .msub.action {
+      background: rgba(255,213,74,.16);
+      border: 1px solid rgba(255,213,74,.45);
+      color: #ffd54a;
+      font-weight: 600;
+      border-radius: 999px;
+      padding: 6px 14px;
+      margin-left: 4px;
+    }
+    .msub.action:active { background: rgba(255,213,74,.3); }
+  }
+
+  /* 改动标记：小圆点 */
+  @media (max-width: 900px) {
+    .hasdot { position: relative; }
+    .hasdot::after {
+      content: ''; position: absolute; top: 2px; right: 2px;
+      width: 5px; height: 5px; border-radius: 50%;
+      background: #ffd54a; box-shadow: 0 0 3px rgba(255,213,74,.8);
+    }
+    #mBar .mb { position: relative; }
+    #mBar .mb.hasdot::after { top: 6px; right: calc(50% - 16px); }
+  }
+
+  /* 面板从下往上弹出 */
+  @keyframes mSlideUp {
+    from { transform: translateY(26%); opacity: 0; }
+    to   { transform: translateY(0); opacity: 1; }
+  }
+  @keyframes mFadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+  @media (max-width: 900px) {
+    #mSheet.show { animation: mSlideUp .34s cubic-bezier(.22,.8,.24,1); }
+    /* 用第二个同名动画，保证切换时能重新播放 */
+    @keyframes mSlideUp2 {
+      from { transform: translateY(30%); opacity: .35; }
+      to   { transform: translateY(0); opacity: 1; }
+    }
+    #mSheet.anim { animation: mSlideUp2 .34s cubic-bezier(.22,.8,.24,1); }
+    #mGrade.show, #mMix.show { animation: mSlideUp .36s cubic-bezier(.22,.8,.24,1); }
+    #mCurve.show { animation: mFadeIn .22s ease-out; }
+    #mSheetBody .mrow { animation: mFadeIn .24s ease-out; }
+  }
+
+  @keyframes mSlideDown {
+    from { transform: translateY(0); opacity: 1; }
+    to   { transform: translateY(30%); opacity: 0; }
+  }
+  @media (max-width: 900px) {
+    #mSheet.closing { animation: mSlideDown .24s ease-in forwards; pointer-events: none; }
+    #mGrade.closing, #mMix.closing { animation: mSlideDown .24s ease-in forwards; pointer-events: none; }
+  }
+
+  @media (max-width: 900px) {
+    #mAiCfg { display: none; position: fixed; inset: 0; z-index: 62; flex-direction: column;
+              background: rgba(14,14,14,.96); }
+    #mAiCfg.show { display: flex; }
+    #mAiCfg .mcTop { display: flex; align-items: center; padding: 12px 16px; color: #eee; }
+    #mAiCfg .mcTop .t { flex: 1; font-size: 15px; }
+    #mAiCfg .mcTop button { padding: 7px 18px; border-radius: 999px;
+      border: 1px solid rgba(255,255,255,.5); background: transparent; color: #eee; font-size: 13px; }
+  }
+
+  /* ===== AI 设置：桌面 + 手机 ===== */
+  .cfgMask {
+    position: fixed; inset: 0; z-index: 90; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,0,.58);
+    -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+  }
+  .cfgMask.show { display: flex; animation: cfgFade .16s ease-out; }
+  @keyframes cfgFade { from { opacity: 0; } to { opacity: 1; } }
+
+  .cfgCard {
+    width: 380px; max-width: calc(100vw - 32px);
+    background: #1b1b1e; border: 1px solid #2e2e34;
+    border-radius: 16px; padding: 22px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.04);
+    animation: cfgPop .22s cubic-bezier(.2,.8,.2,1);
+  }
+  @keyframes cfgPop {
+    from { transform: translateY(10px) scale(.98); opacity: 0; }
+    to   { transform: translateY(0) scale(1); opacity: 1; }
+  }
+
+  .cfgTitle {
+    font-size: 15px; font-weight: 600; color: #f2f2f4;
+    display: flex; align-items: center; gap: 8px;
+    margin-bottom: 18px; letter-spacing: .01em;
+  }
+  .cfgIco {
+    width: 22px; height: 22px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(74,144,217,.16); color: #7fb2f0; font-size: 12px;
+  }
+  .cfgHead { display: flex; align-items: center; margin-bottom: 18px; }
+  .cfgHead .cfgTitle { flex: 1; margin: 0; }
+  .cfgDone {
+    padding: 7px 16px; border-radius: 999px; border: 1px solid #3a3a42;
+    background: transparent; color: #dcdce0; font-size: 13px;
+  }
+
+  .cfgField { margin-bottom: 14px; }
+  .cfgField > label {
+    display: block; font-size: 11px; color: #80808a;
+    margin-bottom: 7px; letter-spacing: .04em;
+  }
+  .cfgField > input {
+    width: 100%; padding: 10px 12px; font-size: 13px; color: #e9e9ec;
+    background: #131316; border: 1px solid #2a2a31; border-radius: 10px;
+    outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  .cfgField > input::placeholder { color: #55555f; }
+  .cfgField > input:focus {
+    border-color: #4a90d9; box-shadow: 0 0 0 3px rgba(74,144,217,.16);
+  }
+
+  .cfgSeg {
+    display: flex; gap: 3px; padding: 3px;
+    background: #131316; border: 1px solid #2a2a31; border-radius: 10px;
+  }
+  .cfgSeg button {
+    flex: 1; padding: 9px 6px; border: 0; border-radius: 8px;
+    background: transparent; color: #8a8a94; font-size: 13px;
+    transition: background .15s, color .15s;
+  }
+  .cfgSeg button.on {
+    background: #2b2b33; color: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.45);
+  }
+
+  .cfgHint { font-size: 11px; color: #6b6b76; margin-top: 7px; }
+
+  .cfgActions { display: flex; gap: 10px; margin-top: 20px; }
+  .cfgBtn {
+    flex: 1; padding: 11px; border-radius: 10px; font-size: 13px;
+    border: 1px solid #2e2e35; background: #232329; color: #cfcfd4;
+    transition: background .15s, border-color .15s;
+  }
+  .cfgBtn:hover { background: #2a2a31; }
+  .cfgBtn.primary {
+    background: #3b7dd8; border-color: #3b7dd8; color: #fff; font-weight: 600;
+  }
+  .cfgBtn.primary:hover { background: #4a8ce8; border-color: #4a8ce8; }
+
+  /* 手机：全屏卡片 */
+  @media (max-width: 900px) {
+    .cfgMask.mobile { align-items: flex-start; background: rgba(10,10,12,.94);
+                      -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); }
+    .cfgMask.mobile .cfgCard {
+      width: 100%; max-width: none; height: 100%;
+      border: 0; border-radius: 0; box-shadow: none;
+      padding: calc(18px + env(safe-area-inset-top)) 18px 24px;
+      animation: cfgPop .22s cubic-bezier(.2,.8,.2,1);
+    }
+    .cfgMask.mobile .cfgField { margin-bottom: 16px; }
+    .cfgMask.mobile .cfgField > input { padding: 12px; font-size: 15px; }
+    .cfgMask.mobile .cfgSeg button { padding: 11px 6px; font-size: 14px; }
+  }
 </style></head>
 <body>
 
@@ -432,7 +597,7 @@ PAGE = r'''<!doctype html>
       </div>
     </div>
   </div>
-  <div class="sec"><h3>✦ AI 修图</h3>
+  <div class="sec"><h3>✦ AI 修图 <span id="aiCfgBtn" style="margin-left:auto;cursor:pointer;color:#6b6b6b;font-size:13px">⚙</span></h3>
     <div class="body">
       <textarea id="prompt" rows="3" placeholder="说说想怎么修，例如：
 整体通透一点
@@ -471,7 +636,8 @@ let histIdx = -1;
 const P = { exposure:0, contrast:0, highlights:0, shadows:0, whites:0, blacks:0,
             temp:0, tint:0, vibrance:0, saturation:0, clarity:0, dehaze:0,
             vignette:0, grain:0, sharpness:0, denoise:0,
-            split_teal:0, split_magenta:0, split_orange:0 };
+            split_teal:0, split_magenta:0, split_orange:0,
+            face_smooth:0, face_slim:0, face_eyes:0, face_nose:0 };
 ['red','orange','yellow','green','aqua','blue','purple','magenta'].forEach(c=>{
   P[c+'_hue']=0; P[c+'_sat']=0; P[c+'_lum']=0;
 });
@@ -2051,6 +2217,78 @@ $('save').onclick = async ()=>{
 };
 buildPanels(); buildPresets();
 
+/* ---------- AI 设置（桌面 + 手机共用） ---------- */
+let AI_CFG = { mode: 'rules', base_url: '', model: '', has_key: false };
+
+async function aiCfgLoad(){
+  try {
+    const res = await fetch('/api/ai-settings');
+    const d = await res.json();
+    if (d.ok) AI_CFG = d;
+  } catch (e) {}
+  return AI_CFG;
+}
+
+function aiCfgFill(){
+  const modal = $('aiCfgModal');
+  if (!modal) return;
+  const isApi = AI_CFG.mode === 'api';
+  $('aiModeRules').classList.toggle('on', !isApi);
+  $('aiModeApi').classList.toggle('on', isApi);
+  $('aiApiFields').style.display = isApi ? '' : 'none';
+  $('aiBase').value = AI_CFG.base_url || '';
+  $('aiModel').value = AI_CFG.model || '';
+  $('aiKey').value = '';
+  $('aiKeyHint').textContent = AI_CFG.has_key ? '已保存，留空则不修改' : '还没有保存 key';
+}
+
+async function aiCfgOpen(){
+  const m = $('aiCfgModal');
+  if (!m) return;
+  m.classList.add('show');
+  aiCfgFill();
+  await aiCfgLoad();
+  aiCfgFill();
+}
+
+function aiCfgBind(){
+  const modal = $('aiCfgModal');
+  if (!modal) return;
+
+  const btn = $('aiCfgBtn');
+  if (btn) btn.onclick = () => aiCfgOpen();
+
+  const pick = (mode) => { AI_CFG.mode = mode; aiCfgFill(); };
+  $('aiModeRules').onclick = () => pick('rules');
+  $('aiModeApi').onclick = () => pick('api');
+  $('aiCfgCancel').onclick = () => modal.classList.remove('show');
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) modal.classList.remove('show');
+  });
+
+  $('aiCfgSave').onclick = async () => {
+    const payload = {
+      mode: AI_CFG.mode,
+      base_url: $('aiBase').value.trim(),
+      model: $('aiModel').value.trim(),
+      key: $('aiKey').value.trim(),
+    };
+    try {
+      const res = await fetch('/api/ai-settings', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      if (!d.ok) throw new Error(d.error || '保存失败');
+      modal.classList.remove('show');
+      $('aiReason').textContent = 'AI 设置已保存：' + (payload.mode === 'api' ? '接入 API' : '词表理解');
+      await aiCfgLoad();
+    } catch (err) {
+      $('aiKeyHint').textContent = '保存失败：' + err.message;
+    }
+  };
+}
+
 /* ================== 手机端界面（Lightroom Mobile 风格） ================== */
 const M = { cat: null, sub: 'light', isMobile: false };
 
@@ -2116,6 +2354,8 @@ function mInit(){
     b.onclick = () => mOpen(b.dataset.cat, b);
   });
   $('mHandle').onclick = () => mClose();
+  mLongPressBind();
+  mAiCfgBind();
   mCurveBind();
   mGradeBind();
   mMixBind();
@@ -2158,10 +2398,47 @@ function mMenuHide(){ $('mMenu').classList.remove('show'); }
 
 function mClose(){
   M.cat = null;
-  $('mSheet').classList.remove('show');
+  const sh = $('mSheet');
+  if (sh.classList.contains('show')) {
+    sh.classList.add('closing');
+    setTimeout(() => {
+      sh.classList.remove('show', 'closing');
+      if (typeof zoomFit === 'function') zoomFit();
+    }, 240);
+  } else {
+    sh.classList.remove('show');
+  }
   document.querySelectorAll('#mBar .mb').forEach(b => b.classList.remove('on'));
   document.body.classList.remove('mobile-sheet-open');
-  setTimeout(() => { if (typeof zoomFit === 'function') zoomFit(); }, 60);
+}
+
+/* 面板收起（不阻塞） */
+function closeSheetFast(){
+  const sh = $('mSheet');
+  if (!sh) return;
+  sh.classList.add('closing');
+  setTimeout(() => {
+    sh.classList.remove('show', 'closing');
+    document.body.classList.remove('mobile-sheet-open');
+    document.querySelectorAll('#mBar .mb').forEach(b => b.classList.remove('on'));
+  }, 180);
+}
+
+/* 浮层重播动画 */
+function replayOverlay(id){
+  const el = $(id);
+  if (!el) return;
+  el.classList.remove('show');
+  void el.offsetWidth;
+  el.classList.add('show');
+}
+
+function mReplay(){
+  const sh = $('mSheet');
+  if (!sh) return;
+  sh.classList.remove('anim');
+  void sh.offsetWidth;          // 强制重排，让动画能重播
+  sh.classList.add('anim');
 }
 
 function mOpen(cat, btn){
@@ -2170,6 +2447,7 @@ function mOpen(cat, btn){
   document.querySelectorAll('#mBar .mb').forEach(b => b.classList.toggle('on', b === btn));
   $('mSheet').classList.add('show');
   document.body.classList.add('mobile-sheet-open');
+  mReplay();
   mRender();
   setTimeout(() => { if (typeof zoomFit === 'function') zoomFit(); }, 60);
 }
@@ -2196,12 +2474,15 @@ function mRow(key, label, min, max, step, dec){
     const t = targetParams();
     t[key] = Number(inp.value);
     out.textContent = fmt(t[key], dec);
+    mSyncDots();
     schedulePreview();
   };
   return row;
 }
 
 function mRender(){
+  setTimeout(mSyncDots, 0);
+  if ($('mSheet') && $('mSheet').classList.contains('show')) mReplay();
   const box = $('mSheetBody');
   const sub = $('mSubBar');
   box.innerHTML = '';
@@ -2217,6 +2498,7 @@ function mRender(){
       wrap.className = 'mchips';
       c.onclick = async () => {
         await applyPreset(name);
+        mSyncDots();
         mClose();
       };
       if (!box.firstChild) box.appendChild(wrap);
@@ -2235,17 +2517,20 @@ function mRender(){
       sub.appendChild(b);
     });
 
-    // 颜色档：分级 + 混色
+    // 颜色档：分级 / 混色（与四个分类用不同样式区分）
     if (M.sub === 'color') {
+      const sep = document.createElement('span');
+      sep.style.cssText = 'flex:0 0 1px;height:18px;background:#3a3a3a;margin:0 4px 0 auto';
+      sub.appendChild(sep);
+
       const gb = document.createElement('button');
-      gb.className = 'msub';
-      gb.style.marginLeft = 'auto';
+      gb.className = 'msub action';
       gb.textContent = '分级';
       gb.onclick = () => mGradeOpen();
       sub.appendChild(gb);
 
       const mb = document.createElement('button');
-      mb.className = 'msub';
+      mb.className = 'msub action';
       mb.textContent = '混色';
       mb.onclick = () => mMixOpen();
       sub.appendChild(mb);
@@ -2261,6 +2546,39 @@ function mRender(){
       sub.appendChild(cb);
     }
     (M_SUB_SLIDERS[M.sub] || []).forEach(([k, l, a, b2, st, d]) => box.appendChild(mRow(k, l, a, b2, st, d)));
+    return;
+  }
+
+  if (M.cat === 'ai') {
+    const ta = document.createElement('textarea');
+    ta.id = 'mAiText';
+    ta.rows = 2;
+    ta.placeholder = '说说想怎么修，比如：把天空调暖、整体通透一点、压暗下半部分';
+    ta.style.cssText = 'width:100%;padding:8px;font-size:13px;border-radius:8px;' +
+      'background:#111;border:1px solid #3a3a3a;color:#e6e6e6;resize:none;margin-bottom:8px';
+    box.appendChild(ta);
+
+    const go = document.createElement('button');
+    go.className = 'mbtn2 primary';
+    go.style.width = '100%';
+    go.style.marginTop = '6px';
+    go.textContent = '✦ 让 AI 修图';
+    go.onclick = () => mAiRun(ta.value.trim());
+    box.appendChild(go);
+
+    const cfg = document.createElement('button');
+    cfg.className = 'mbtn2';
+    cfg.style.cssText = 'width:100%;margin-top:6px';
+    cfg.textContent = '⚙ AI 设置（词表 / 接入 API）';
+    cfg.onclick = () => mAiCfgOpen();
+    box.appendChild(cfg);
+
+    const tip = document.createElement('div');
+    tip.className = 'mh';
+    tip.id = 'mAiResult';
+    tip.textContent = '当前：' + (AI_CFG.mode === 'api' ? '接入 API' :
+      '词表理解（只懂常见说法）');
+    box.appendChild(tip);
     return;
   }
 
@@ -2343,6 +2661,131 @@ function mRender(){
   }
 }
 
+/* ---------- 手机端：一键自动 ---------- */
+async function mAutoTone(){
+  if (!imageKey) { $('status').textContent = '先导入一张照片'; return; }
+  $('status').textContent = '自动分析中…';
+  try {
+    const res = await fetch('/api/auto', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ key: imageKey })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.error || '分析失败');
+    const t = targetParams();
+    Object.entries(d.params || {}).forEach(([k, v]) => {
+      if (k in P) t[k] = Number(t[k] || 0) + Number(v);
+    });
+    mRender();
+    schedulePreview();
+    const st = d.stats || {};
+    $('status').textContent = '自动完成：曝光 ' + d.params.exposure +
+      '，对比 ' + d.params.contrast + '，自然饱和 ' + d.params.vibrance;
+  } catch (err) {
+    $('status').textContent = '自动失败：' + err.message;
+  }
+}
+
+/* ---------- 手机端：AI 修图 ---------- */
+async function mAiRun(text){
+  if (!text) { $('status').textContent = '先说一句想怎么修'; return; }
+  if (!imageKey) { $('status').textContent = '先导入一张照片'; return; }
+
+  const out = $('mAiResult');
+  if (out) out.textContent = 'AI 正在理解…';
+  $('status').textContent = 'AI 分析中…';
+
+  try {
+    const res = await fetch('/api/ai-apply', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ text })
+    });
+    const d = await res.json();
+    if (!d.ok) throw new Error(d.error || '失败');
+
+    if (d.mode === 'mask') {
+      const m = {
+        id: maskSeq++,
+        type: d.type,
+        name: ({linear:'线性渐变', radial:'径向', brush:'画笔', sky:'天空', luminance:'亮度范围'})[d.type] || d.type,
+        geo: d.geo || {},
+        params: d.params || {},
+        invert: false,
+        brushOn: false,
+        customName: text.slice(0, 12),
+      };
+      MASKS.push(m);
+      activeMask = MASKS.length - 1;
+      flashMask(activeMask);
+      if (out) out.textContent = '已建蒙版「' + m.customName + '」：' + (d.reason || '');
+      $('status').textContent = 'AI：已建蒙版并应用';
+    } else {
+      Object.keys(P).forEach(k => { P[k] = 0; });
+      Object.entries(d.params || {}).forEach(([k, v]) => { if (k in P) P[k] = v; });
+      activeMask = 0;
+      if (out) out.textContent = '全局调整：' + (d.reason || '');
+      $('status').textContent = 'AI：已应用全局调整';
+    }
+
+    mSyncDots();
+    schedulePreview();
+  } catch (err) {
+    if (out) out.textContent = '失败：' + err.message;
+    $('status').textContent = 'AI 失败：' + err.message;
+  }
+}
+
+/* ---------- 手机端：AI 设置浮层 ---------- */
+async function mAiCfgOpen(){
+  $('mAiCfg').classList.add('show');
+  mAiCfgFill();
+  await aiCfgLoad();
+  mAiCfgFill();
+}
+
+function mAiCfgFill(){
+  const isApi = AI_CFG.mode === 'api';
+  $('mAiModeRules').classList.toggle('on', !isApi);
+  $('mAiModeApi').classList.toggle('on', isApi);
+  $('mAiApiFields').style.display = isApi ? '' : 'none';
+  $('mAiBase').value = AI_CFG.base_url || '';
+  $('mAiModel').value = AI_CFG.model || '';
+  $('mAiKey').value = '';
+  $('mAiKeyHint').textContent = AI_CFG.has_key ? '已保存，留空则不修改' : '还没有保存 key';
+}
+
+function mAiCfgBind(){
+  if ($('mAiCfg').dataset.bound) return;
+  $('mAiCfg').dataset.bound = '1';
+
+  $('mAiModeRules').onclick = () => { AI_CFG.mode = 'rules'; mAiCfgFill(); };
+  $('mAiModeApi').onclick = () => { AI_CFG.mode = 'api'; mAiCfgFill(); };
+  $('mAiCfgDone').onclick = () => { $('mAiCfg').classList.remove('show'); mRender(); };
+
+  $('mAiCfg').addEventListener('click', async (e) => {
+    if (e.target !== $('mAiCfg')) return;
+    $('mAiCfg').classList.remove('show');
+  });
+
+  // 保存：完成时写回
+  const save = async () => {
+    const payload = {
+      mode: AI_CFG.mode,
+      base_url: $('mAiBase').value.trim(),
+      model: $('mAiModel').value.trim(),
+      key: $('mAiKey').value.trim(),
+    };
+    try {
+      await fetch('/api/ai-settings', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify(payload)
+      });
+      await aiCfgLoad();
+    } catch (err) {}
+  };
+  $('mAiCfgDone').addEventListener('click', save);
+}
+
 /* ---------- 手机端：颜色分级 ---------- */
 const MG = { zone: 'shadow', bound: false, hue: 0, sat: 0 };
 
@@ -2353,16 +2796,21 @@ const MG_KEYS = {
 };
 
 function mGradeOpen(){
+  closeSheetFast();
   document.body.classList.add('grade-open');
   $('mCurve').classList.remove('show');
-  $('mGrade').classList.add('show');
+  replayOverlay('mGrade');
   mGradeLoadZone();
   requestAnimationFrame(() => { mGradeResize(); });
 }
 
 function mGradeClose(){
-  document.body.classList.remove('grade-open');
-  $('mGrade').classList.remove('show');
+  const el = $('mGrade');
+  el.classList.add('closing');
+  setTimeout(() => {
+    el.classList.remove('show', 'closing');
+    document.body.classList.remove('grade-open');
+  }, 220);
   schedulePreview();
 }
 
@@ -2536,15 +2984,20 @@ function shiftHue(hex, deg){
 }
 
 function mMixOpen(){
+  closeSheetFast();
   document.body.classList.add('mix-open');
   $('mCurve').classList.remove('show');
-  $('mMix').classList.add('show');
+  replayOverlay('mMix');
   mMixRender();
 }
 
 function mMixClose(){
-  document.body.classList.remove('mix-open');
-  $('mMix').classList.remove('show');
+  const el = $('mMix');
+  el.classList.add('closing');
+  setTimeout(() => {
+    el.classList.remove('show', 'closing');
+    document.body.classList.remove('mix-open');
+  }, 220);
   schedulePreview();
 }
 
@@ -2605,6 +3058,53 @@ function mMixBind(){
   if (MM.bound) return;
   MM.bound = true;
   $('mMixDone').onclick = () => mMixClose();
+}
+
+
+/* ---------- 改动标记（小圆点） ---------- */
+const M_GROUPS = {
+  light: ['exposure','contrast','highlights','shadows','whites','blacks'],
+  color: ['temp','tint','vibrance','saturation'],
+  effect: ['clarity','dehaze','vignette','grain','split_teal','split_magenta','split_orange',
+           'grade_shadow_sat','grade_mid_sat','grade_high_sat'],
+  detail: ['sharpness','denoise'],
+};
+
+function mGroupDirty(){
+  const t = targetParams() || {};
+  const out = {};
+  Object.entries(M_GROUPS).forEach(([k, keys]) => {
+    out[k] = keys.some(x => Math.abs(Number(t[x] || 0)) > 0.001);
+  });
+  out.mask = MASKS.some(m => m.type !== 'all' &&
+    (Object.keys(m.params || {}).some(k => Math.abs(Number(m.params[k] || 0)) > 0.001) ||
+     (m.curves && JSON.stringify(m.curves) !== JSON.stringify({rgb:[[0,0],[1,1]],r:[[0,0],[1,1]],g:[[0,0],[1,1]],b:[[0,0],[1,1]]}))));
+  out.preset = Object.keys(P).some(k => Math.abs(Number(P[k] || 0)) > 0.001);
+  out.grade = ['grade_shadow_sat','grade_mid_sat','grade_high_sat'].some(k => Math.abs(Number(t[k] || 0)) > 0.001);
+  out.mix = ['red','orange','yellow','green','aqua','blue','purple','magenta']
+    .some(c => ['_hue','_sat','_lum'].some(s => Math.abs(Number(t[c + s] || 0)) > 0.001));
+  return out;
+}
+
+function mSyncDots(){
+  if (!M.isMobile) return;
+  const d = mGroupDirty();
+
+  document.querySelectorAll('#mBar .mb').forEach(b => {
+    const cat = b.dataset.cat;
+    const on = cat === 'mask' ? d.mask : (cat === 'preset' ? d.preset : true);
+    b.classList.toggle('hasdot', cat === 'mask' ? d.mask : false);
+  });
+
+  document.querySelectorAll('#mSubBar .msub').forEach(b => {
+    const txt = b.textContent.trim();
+    if (txt === '亮度') b.classList.toggle('hasdot', d.light);
+    else if (txt === '颜色') b.classList.toggle('hasdot', d.color);
+    else if (txt === '效果') b.classList.toggle('hasdot', d.effect);
+    else if (txt === '细节') b.classList.toggle('hasdot', d.detail);
+    else if (txt === '分级') b.classList.toggle('hasdot', d.grade);
+    else if (txt === '混色') b.classList.toggle('hasdot', d.mix);
+  });
 }
 
 /* ---------- 手机端曲线编辑器 ---------- */
@@ -2786,6 +3286,38 @@ function updateHistoryButtons(){
   if (M.isMobile) mSyncTop();
 }
 
+/* 长按画布看原图 */
+function mLongPressBind(){
+  const view = $('canvasView');
+  if (!view || view.dataset.lp) return;
+  view.dataset.lp = '1';
+  let timer = null, showing = false;
+
+  const start = (e) => {
+    if (!beforeUrl || !afterUrl) return;
+    timer = setTimeout(() => {
+      const img = $('canvasImg');
+      if (!img) return;
+      showing = true;
+      img.src = beforeUrl;
+      $('status').textContent = '原图（松开恢复）';
+    }, 320);
+  };
+  const end = () => {
+    clearTimeout(timer);
+    if (showing) {
+      const img = $('canvasImg');
+      if (img && afterUrl) img.src = afterUrl;
+      showing = false;
+      $('status').textContent = '';
+    }
+  };
+  view.addEventListener('pointerdown', start);
+  view.addEventListener('pointerup', end);
+  view.addEventListener('pointerleave', end);
+  view.addEventListener('pointercancel', end);
+}
+
 /* 换图后同步标题/分享按钮 */
 const _origShowImage2 = showImage;
 showImage = function(url, isAfter){
@@ -2803,12 +3335,53 @@ window.addEventListener('resize', () => {
   if (mobile !== M.isMobile) { M.isMobile = mobile; if (mobile) mInit(); }
 });
 
+function bootInit(){
+  aiCfgBind();
+  mInit();
+  mSyncTop();
+}
+
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => { mInit(); mSyncTop(); });
+  document.addEventListener('DOMContentLoaded', bootInit);
 } else {
-  mInit(); mSyncTop();
+  bootInit();
 }
 </script>
+
+<div class="cfgMask" id="aiCfgModal">
+  <div class="cfgCard">
+    <div class="cfgTitle"><span class="cfgIco">⚙</span>AI 设置</div>
+
+    <div class="cfgField">
+      <label>理解方式</label>
+      <div class="cfgSeg">
+        <button id="aiModeRules">词表理解</button>
+        <button id="aiModeApi">接入 API</button>
+      </div>
+    </div>
+
+    <div id="aiApiFields" style="display:none">
+      <div class="cfgField">
+        <label>接口地址</label>
+        <input id="aiBase" placeholder="https://api.deepseek.com" spellcheck="false">
+      </div>
+      <div class="cfgField">
+        <label>模型名</label>
+        <input id="aiModel" placeholder="deepseek-flash" spellcheck="false">
+      </div>
+      <div class="cfgField">
+        <label>API Key</label>
+        <input id="aiKey" type="password" placeholder="sk-..." spellcheck="false">
+        <div class="cfgHint" id="aiKeyHint"></div>
+      </div>
+    </div>
+
+    <div class="cfgActions">
+      <button class="cfgBtn" id="aiCfgCancel">取消</button>
+      <button class="cfgBtn primary" id="aiCfgSave">保存</button>
+    </div>
+  </div>
+</div>
 
 <div id="mTop">
   <button class="mImport" id="mPick">＋ 导入</button>
@@ -2828,6 +3401,40 @@ if (document.readyState === 'loading') {
   <button class="mb" data-cat="preset"><span class="ic">◐</span>预设</button>
   <button class="mb" data-cat="edit"><span class="ic">☰</span>编辑</button>
   <button class="mb" data-cat="mask"><span class="ic">◑</span>蒙版</button>
+  <button class="mb" data-cat="ai"><span class="ic">✦</span>AI 修图</button>
+</div>
+
+<div class="cfgMask mobile" id="mAiCfg">
+  <div class="cfgCard">
+    <div class="cfgHead">
+      <span class="cfgTitle" style="margin:0">AI 设置</span>
+      <button class="cfgDone" id="mAiCfgDone">完成</button>
+    </div>
+
+    <div class="cfgField">
+      <label>理解方式</label>
+      <div class="cfgSeg">
+        <button id="mAiModeRules">词表理解</button>
+        <button id="mAiModeApi">接入 API</button>
+      </div>
+    </div>
+
+    <div id="mAiApiFields" style="display:none">
+      <div class="cfgField">
+        <label>接口地址</label>
+        <input id="mAiBase" placeholder="https://api.deepseek.com" spellcheck="false">
+      </div>
+      <div class="cfgField">
+        <label>模型名</label>
+        <input id="mAiModel" placeholder="deepseek-flash" spellcheck="false">
+      </div>
+      <div class="cfgField">
+        <label>API Key</label>
+        <input id="mAiKey" type="password" placeholder="sk-..." spellcheck="false">
+        <div class="cfgHint" id="mAiKeyHint"></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div id="mGrade">
@@ -2982,6 +3589,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             self._send(200, PAGE.encode("utf-8"))
+        elif path == "/api/ai-settings":
+            self._ai_settings()
         elif path == "/api/luts":
             names = list(BUILTIN.keys())
             for f in os.listdir(LUT_DIR):
@@ -2999,6 +3608,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/preview":
             self._preview()
+            return
+
+        if path == "/api/auto":
+            self._auto()
+            return
+
+        if path == "/api/ai-settings":
+            self._ai_settings()
             return
 
         if path == "/api/ai-apply":
@@ -3183,6 +3800,75 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
         return out, params, hits
+
+    def _auto(self):
+        """按直方图给一组「自动」参数：曝光归中、对比补足、饱和度适度。"""
+        try:
+            payload = self._read_json()
+            img = CACHE.get(payload.get("key", ""))
+            if img is None:
+                self._json({"ok": False, "error": "图片缓存失效"})
+                return
+
+            h, w = img.shape[:2]
+            small = cv2.resize(img, (min(320, w), int(min(320, w) * h / w)), interpolation=cv2.INTER_AREA)
+            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+            hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
+
+            mean = float(gray.mean())
+            std = float(gray.std())
+            sat = float(hsv[..., 1].mean()) / 255.0
+
+            exposure = 0.0
+            if mean < 0.42:
+                exposure = min(0.8, (0.45 - mean) * 2.2)
+            elif mean > 0.62:
+                exposure = max(-0.6, (0.55 - mean) * 1.8)
+
+            contrast = 0.0
+            if std < 0.16:
+                contrast = min(30.0, (0.18 - std) * 180)
+            elif std > 0.30:
+                contrast = max(-15.0, (0.28 - std) * 90)
+
+            vibrance = 0.0
+            if sat < 0.22:
+                vibrance = min(35.0, (0.26 - sat) * 160)
+            elif sat > 0.55:
+                vibrance = max(-20.0, (0.5 - sat) * 80)
+
+            self._json({
+                "ok": True,
+                "params": {
+                    "exposure": round(exposure, 2),
+                    "contrast": round(contrast, 1),
+                    "vibrance": round(vibrance, 1),
+                },
+                "stats": {"mean": round(mean, 3), "std": round(std, 3), "sat": round(sat, 3)},
+            })
+        except Exception as exc:  # noqa: BLE001
+            self._json({"ok": False, "error": str(exc)[:120]})
+
+    def _ai_settings(self):
+        try:
+            if self.command == "GET":
+                st = ai_mod.load_settings()
+                self._json({
+                    "ok": True,
+                    "mode": st.get("mode", "rules"),
+                    "base_url": st.get("base_url", ""),
+                    "model": st.get("model", ""),
+                    "has_key": bool(st.get("key")),
+                })
+                return
+
+            patch = self._read_json()
+            if patch.get("key") == "":
+                patch.pop("key", None)      # 留空 = 不修改
+            ai_mod.save_settings(patch)
+            self._json({"ok": True})
+        except Exception as exc:  # noqa: BLE001
+            self._json({"ok": False, "error": str(exc)[:120]})
 
     def _ai_apply(self):
         try:

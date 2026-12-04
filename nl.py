@@ -56,6 +56,31 @@ PROBLEM = {
     "偏色":   {"saturation": -6},
 }
 
+# ---------------- 2b. 人像 ---------------- 
+PORTRAIT = {
+    "磨皮":   {"face_smooth": 45},
+    "皮肤":   {"face_smooth": 35},
+    "毛孔":   {"face_smooth": 45},
+    "痘":     {"face_smooth": 40, "denoise": 12},
+    "光滑":   {"face_smooth": 38},
+    "瘦脸":   {"face_slim": 45},
+    "脸瘦":   {"face_slim": 42},
+    "脸小":   {"face_slim": 38},
+    "大眼":   {"face_eyes": 40},
+    "眼睛":   {"face_eyes": 25},
+    "五官":   {"face_eyes": 25, "face_slim": 20},
+    "鼻子":   {"face_nose": 30},
+    "鼻梁":   {"face_nose": 26},
+    "缩鼻":   {"face_nose": 40},
+    "鼻翼":   {"face_nose": 34},
+    "修瘦":   {"face_slim": 40},
+    "脸型":   {"face_slim": 28},
+    "下巴":   {"face_slim": 26},
+    "美颜":   {"face_smooth": 40, "face_slim": 18, "face_eyes": 15},
+    "人像":   {"face_smooth": 30},
+    "精修":   {"face_smooth": 45, "face_slim": 20, "face_eyes": 15},
+}
+
 # ---------------- 3. 基础词表 ----------------
 STYLE = {
     "日系":   {"exposure": 0.12, "contrast": -12, "shadows": 14, "highlights": -8,
@@ -182,6 +207,7 @@ def parse(text):
         # 跨词表去重：先收集所有命中，只保留「最长」的那几个
         cands = []
         for table, use_sign, mark in ((PROBLEM, False, ""),
+                                      (PORTRAIT, True, ""),
                                       (ARTIST, True, "勿" if negated else ""),
                                       (STYLE, True, "勿" if negated else ""),
                                       (SCENE, True, ""),
