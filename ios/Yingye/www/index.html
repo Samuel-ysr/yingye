@@ -6,73 +6,521 @@
 <title>影野</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; background: #0e0e0f; color: #e8e8ea;
-       font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
-       overflow: hidden; }
-  body { display: flex; flex-direction: column; }
+/* ============ 手机端（Lightroom Mobile 风格） ============ */
+  #mTop, #mBar, #mSheet, #mMenu, #mCurve, #mSubBar,
+  #mGrade, #mMix, #mAiCfg { display: none; }
 
-  header { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
-           padding-top: calc(10px + env(safe-area-inset-top));
-           background: rgba(16,16,18,.92); border-bottom: 1px solid rgba(255,255,255,.07); }
-  header .title { flex: 1; font-size: 13px; color: #c9c9cf; text-align: center;
-                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .btn { padding: 7px 13px; border-radius: 999px; border: 1px solid #3a3a42;
-         background: #232329; color: #dcdce2; font-size: 12px; }
-  .btn.primary { background: #3b7dd8; border-color: #3b7dd8; color: #fff; font-weight: 600; }
+  @media (max-width: 900px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 52px 1fr 58px;
+           grid-template-areas: "top" "canvas" "bar"; }
+    .top { display: none !important; }
+    .left, .right, .film { display: none !important; }
 
-  #stage { flex: 1; display: flex; align-items: center; justify-content: center;
-           overflow: hidden; background: #000; position: relative; }
-  #canvas { max-width: 100%; max-height: 100%; object-fit: contain; }
-  #empty { position: absolute; inset: 0; display: flex; flex-direction: column;
-           align-items: center; justify-content: center; gap: 12px; color: #7b7b85; font-size: 14px; }
+    /* 顶栏 */
+    #mTop { display: flex; grid-area: top; align-items: center; gap: 6px; padding: 0 10px;
+            background: rgba(16,16,16,.86);
+            -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+            border-bottom: 1px solid rgba(255,255,255,.08); }
+    #mTop .mImport { flex: 0 0 auto; padding: 5px 10px; border-radius: 999px; border: 1px solid #4a90d9;
+                     background: rgba(74,144,217,.14); color: #8ab4ff; font-size: 12px; font-weight: 600; }
+    #mTop .mtitle { flex: 1 1 0; min-width: 0; text-align: center; font-size: 12px; color: #d8d8d8;
+                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #mTop .mico { width: 30px; height: 30px; border-radius: 50%; background: #232323; flex: 0 0 auto;
+                  border: 1px solid #343434; color: #e2e2e2; font-size: 15px;
+                  display: flex; align-items: center; justify-content: center; padding: 0; }
+    #mTop .mico:active { background: #333; }
+    #mTop .mico:disabled { opacity: .3; }
 
-  #sheet { display: none; flex-direction: column; height: 40vh;
-           background: rgba(22,22,25,.94); backdrop-filter: blur(18px);
-           border-top: 1px solid rgba(255,255,255,.08);
-           border-radius: 14px 14px 0 0; }
-  #sheet.show { display: flex; }
-  #subbar { display: flex; gap: 4px; padding: 8px 12px 6px; overflow-x: auto; }
-  #subbar::-webkit-scrollbar { display: none; }
-  .sub { flex: 0 0 auto; padding: 7px 13px; border-radius: 8px; border: 0;
-         background: none; color: #94949c; font-size: 12px; }
-  .sub.on { background: #2e2e36; color: #fff; font-weight: 600; }
-  #panel { flex: 1; overflow-y: auto; padding: 4px 14px 18px; }
+    /* 更多菜单 */
+    #mMenu.show { display: block !important; position: fixed;
+                  top: calc(52px + env(safe-area-inset-top)); right: 10px; z-index: 999;
+                  background: #232323; border: 1px solid #3a3a3a; border-radius: 10px;
+                  box-shadow: 0 8px 24px rgba(0,0,0,.5); overflow: hidden; }
+    .mMenuItem { display: block; width: 100%; padding: 11px 18px; border: 0; background: none;
+                 color: #ddd; font-size: 13px; text-align: left; }
+    .mMenuItem:active { background: #333; }
 
-  .row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-  .row label { width: 66px; font-size: 12px; color: #9a9aa2; flex: 0 0 auto; }
-  .row input[type=range] { flex: 1; accent-color: #ffd54a; height: 26px; }
-  .row .val { width: 46px; text-align: right; font-size: 11px; color: #cfcfd6;
-              font-variant-numeric: tabular-nums; }
+    /* 底部工具条 */
+    #mBar { display: flex; grid-area: bar; align-items: stretch;
+            background: rgba(14,14,14,.86);
+            -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+            border-top: 1px solid rgba(255,255,255,.08); }
+    #mBar .mb { flex: 1; display: flex; flex-direction: column; align-items: center;
+                justify-content: center; gap: 2px; font-size: 10px; color: #8a8a8a;
+                background: none; border: 0; padding: 4px 0; }
+    #mBar .mb .ic { font-size: 17px; line-height: 1; }
+    #mBar .mb.on { color: #ffd54a; }
 
-  #bar { display: flex; border-top: 1px solid rgba(255,255,255,.07);
-         background: rgba(14,14,16,.96); padding-bottom: env(safe-area-inset-bottom); }
-  #bar button { flex: 1; display: flex; flex-direction: column; align-items: center;
-                gap: 2px; padding: 8px 0; border: 0; background: none;
-                color: #8a8a92; font-size: 10px; }
-  #bar button .ic { font-size: 17px; }
-  #bar button.on { color: #ffd54a; }
+    /* 面板：固定矮高度 + 内部滚动 + 半透明 */
+    #mSheet { position: fixed; left: 0; right: 0; bottom: 58px; z-index: 30;
+              background: rgba(22,22,22,.78);
+              -webkit-backdrop-filter: blur(18px) saturate(1.2);
+              backdrop-filter: blur(18px) saturate(1.2);
+              border-top: 1px solid rgba(255,255,255,.10);
+              border-radius: 14px 14px 0 0;
+              height: 21vh; flex-direction: column;
+              padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+              box-shadow: 0 -8px 30px rgba(0,0,0,.5); }
+    #mSheet.show { display: flex; }
+    #mSheetBody { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 6px; }
+    #mSheet .handle { width: 36px; height: 4px; border-radius: 2px; background: #555;
+                      margin: 2px auto 8px; flex: 0 0 auto; }
+    #mSubBar { gap: 4px; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: none; flex: 0 0 auto; }
+    #mSubBar.show { display: flex; }
+    #mSubBar::-webkit-scrollbar { display: none; }
+    .msub { flex: 0 0 auto; padding: 7px 12px; border-radius: 8px; font-size: 12px;
+            background: none; border: 0; color: #999; }
+    .msub.on { background: #2f2f2f; color: #fff; font-weight: 600; }
 
-  .presets { display: flex; flex-wrap: wrap; gap: 8px; }
-  .preset { flex: 1 1 30%; padding: 12px 6px; border-radius: 10px; text-align: center;
-            background: #26262e; border: 1px solid #35353d; color: #d0d0d8; font-size: 12px; }
-  .preset:active { background: #32323c; }
+    /* 行 / 滑杆 */
+    #mSheet .mrow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    #mSheet .mrow label { width: 62px; font-size: 12px; color: #9a9a9a; flex: 0 0 auto; }
+    #mSheet .mrow input[type=range] { flex: 1; height: 24px; accent-color: #ffd54a; }
+    #mSheet .mrow .val { width: 44px; text-align: right; font-size: 11px; color: #cfcfcf;
+                         font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+    #mSheet .mh { font-size: 11px; color: #7c7c85; margin: 6px 0; }
+    #mSheet .mchips { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; }
+    #mSheet .mchip2 { flex: 1 1 auto; min-width: 30%; text-align: center;
+                      padding: 8px 10px; border-radius: 8px; font-size: 12px;
+                      background: #2a2a2a; border: 1px solid #3a3a3a; color: #c0c0c0; }
+    #mSheet .mchip2.on { background: #ffd54a; border-color: #ffd54a; color: #111; font-weight: 600; }
+    #mSheet .mgrid { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+    #mSheet .mbtn2 { flex: 1 1 auto; min-width: 58px; padding: 8px 6px; border-radius: 8px;
+                     background: #262626; border: 1px solid #3a3a3a; color: #cfcfcf; font-size: 12px; }
+    #mSheet .mbtn2.primary { background: #ffd54a; border-color: #ffd54a; color: #111; font-weight: 600; }
+    #mSheet .mbtn2.on { background: #1f3a55; border-color: #4a90d9; color: #fff; }
 
-  .hint { font-size: 11px; color: #6f6f78; margin: 6px 0; }
+    /* 彩色轨道 */
+    .mrow input[type=range].cgrad { -webkit-appearance: none; appearance: none;
+        height: 24px; background: transparent; }
+    .mrow input[type=range].cgrad::-webkit-slider-runnable-track {
+        height: 6px; border-radius: 3px;
+        background: linear-gradient(90deg, var(--c1), var(--c2)); }
+    .mrow input[type=range].cgrad::-webkit-slider-thumb {
+        -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%;
+        background: #fff; border: 2px solid #111; margin-top: -7px;
+        box-shadow: 0 1px 4px rgba(0,0,0,.6); }
+
+    .zoombar { display: none !important; }
+
+
+    /* 曲线打开时隐藏其它界面 */
+    body.curve-open #mTop,
+    body.curve-open #mBar,
+    body.curve-open #mSheet,
+    body.curve-open #mMenu { display: none !important; }
+    body.curve-open #canvas { grid-area: canvas; }
+
+    /* 曲线：透明浮层 + 正方形 */
+    #mCurve { position: fixed; inset: 0; z-index: 60; background: transparent;
+              flex-direction: column; pointer-events: none; }
+    #mCurve.show { display: flex; }
+    #mCurve .mcTop { display: flex; align-items: center; padding: 12px 16px;
+                     color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.8); pointer-events: auto; }
+    #mCurve .mcTop .t { flex: 1; font-size: 15px; }
+    #mCurve .mcTop button { padding: 7px 18px; border-radius: 999px;
+                            border: 1px solid rgba(255,255,255,.6);
+                            background: rgba(0,0,0,.35); color: #fff; font-size: 13px; }
+    #mCurve .mcStage { flex: 1; display: flex; align-items: flex-start; justify-content: center;
+                       padding-top: 19vh; pointer-events: auto; }
+    #mCurve canvas { width: min(80vw, 52vh); height: min(80vw, 52vh);
+                     background: rgba(0,0,0,.28); border-radius: 6px; touch-action: none; }
+    #mCurve .mcBottom { display: flex; align-items: center; justify-content: space-around;
+                        padding: 12px 10px calc(16px + env(safe-area-inset-bottom));
+                        background: rgba(0,0,0,.55); pointer-events: auto; }
+    #mCurve .mcCh { width: 30px; height: 30px; border-radius: 50%;
+                    border: 2px solid rgba(255,255,255,.5); background: transparent; }
+    #mCurve .mcCh.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.28); }
+    #mCurve .mcCh[data-ch="rgb"] { background: #fff; }
+    #mCurve .mcCh[data-ch="r"] { background: #ff4d4d; border-color: #ff4d4d; }
+    #mCurve .mcCh[data-ch="g"] { background: #3ddc63; border-color: #3ddc63; }
+    #mCurve .mcCh[data-ch="b"] { background: #3d8bfd; border-color: #3d8bfd; }
+    #mCurve .mcReset { width: 32px; height: 32px; border-radius: 50%;
+                       border: 1px solid rgba(255,255,255,.5);
+                       background: transparent; color: #fff; font-size: 15px; }
+  }
+
+  /* ==== 颜色分级 / 混色 浮层（移动端） ==== */
+  @media (max-width: 900px) {
+    #mGrade, #mMix { display: none; position: fixed; inset: 0; z-index: 61;
+                     background: transparent; flex-direction: column; pointer-events: none; }
+    #mGrade.show, #mMix.show { display: flex; }
+    body.grade-open #mTop, body.grade-open #mBar, body.grade-open #mSheet,
+    body.grade-open #mMenu, body.grade-open #mCurve,
+    body.mix-open #mTop, body.mix-open #mBar, body.mix-open #mSheet,
+    body.mix-open #mMenu, body.mix-open #mCurve { display: none !important; }
+
+    #mGrade .mcTop, #mMix .mcTop { display: flex; align-items: center; padding: 12px 16px;
+                                   color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,.8);
+                                   pointer-events: auto; }
+    #mGrade .mcTop .t, #mMix .mcTop .t { flex: 1; font-size: 15px; }
+    #mGrade .mcTop button, #mMix .mcTop button {
+      padding: 7px 18px; border-radius: 999px; border: 1px solid rgba(255,255,255,.6);
+      background: rgba(0,0,0,.35); color: #fff; font-size: 13px; }
+
+    #mGrade .mcTabs, #mMix .mcTabs { display: flex; gap: 8px; padding: 0 16px 8px;
+                                     pointer-events: auto; overflow-x: auto; }
+    .gtab { padding: 6px 14px; border-radius: 999px; font-size: 12px;
+            background: rgba(0,0,0,.4); color: #ccc; border: 1px solid rgba(255,255,255,.25); }
+    .gtab.on { background: #fff; color: #111; border-color: #fff; font-weight: 600; }
+
+    #mGrade .mcStage { flex: 1; display: flex; align-items: center; justify-content: center;
+                       pointer-events: auto; padding-top: 10vh; }
+    #mGrade canvas { width: min(70vw, 44vh); height: min(70vw, 44vh); border-radius: 50%;
+                     touch-action: none; box-shadow: 0 0 0 1px rgba(255,255,255,.18); }
+    #mGrade .mcBottom { display: flex; align-items: center; gap: 8px;
+                        padding: 10px 12px calc(16px + env(safe-area-inset-bottom));
+                        background: rgba(0,0,0,.55); pointer-events: auto; }
+    #mGrade .mrow { display: flex; align-items: center; gap: 8px; flex: 1; }
+    #mGrade .mrow label { color: #bbb; font-size: 12px; width: 40px; }
+    #mGrade .mrow .val { color: #eee; font-size: 11px; width: 34px; text-align: right; }
+    #mGrade input[type=range] { flex: 1; accent-color: #fff; }
+    #mGrade .mcReset { width: 32px; height: 32px; border-radius: 50%;
+                       border: 1px solid rgba(255,255,255,.5); background: transparent;
+                       color: #fff; font-size: 15px; }
+
+    #mMix { background: rgba(0,0,0,.72); }
+    #mMix .mcMixChips { display: flex; gap: 6px; padding: 4px 14px 10px; overflow-x: auto; }
+    .mmchip { flex: 0 0 auto; padding: 6px 12px; border-radius: 999px; font-size: 12px;
+              background: rgba(255,255,255,.12); color: #ddd; border: 1px solid rgba(255,255,255,.15); }
+    .mmchip.on { background: #fff; color: #111; font-weight: 600; }
+    #mMixBody { padding: 6px 16px 0; pointer-events: auto; }
+    #mMixBody .mrow { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    #mMixBody label { width: 54px; color: #bbb; font-size: 12px; }
+    #mMixBody input[type=range] { flex: 1; accent-color: #fff; }
+    #mMixBody .val { width: 40px; text-align: right; color: #eee; font-size: 11px; }
+  }
+
+  /* ==== 分级/混色：底部半透明浮层，实时看得到照片 ==== */
+  @media (max-width: 900px) {
+    #mGrade, #mMix { justify-content: flex-end; background: transparent; }
+    #mGrade .mcTop, #mMix .mcTop {
+      position: absolute; top: 0; left: 0; right: 0;
+      background: linear-gradient(rgba(0,0,0,.6), rgba(0,0,0,0));
+      padding-top: 14px; }
+    #mGrade .mcTabs { background: rgba(18,18,18,.78);
+                      -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+                      padding-top: 10px; margin-top: auto; }
+    #mGrade .mcStage { flex: 0 0 auto; padding: 12px 0 6px;
+                       background: rgba(18,18,18,.78);
+                       -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+    #mGrade .mcBottom { background: rgba(18,18,18,.9);
+                        -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+    #mGrade canvas { width: min(56vw, 30vh); height: min(56vw, 30vh); }
+
+    #mMix { background: transparent; }
+    #mMix .mcTabs, #mMix .mcMixChips { margin-top: auto;
+      background: rgba(18,18,18,.78);
+      -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+      padding-top: 10px; padding-bottom: 10px; }
+    #mMixBody { background: rgba(18,18,18,.9);
+                -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+                padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  }
+
+  /* 混色：纯色圆点 + 彩色滑杆 */
+  @media (max-width: 900px) {
+    #mMix .mcMixChips { justify-content: space-between; padding: 10px 14px; gap: 0; }
+    .mmchip { width: 34px; height: 34px; padding: 0; border-radius: 50%;
+              border: 2px solid transparent; background: #333; flex: 0 0 auto;
+              box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
+    .mmchip.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
+    .mmchip span { display: none; }
+
+    #mMixBody input[type=range].cgrad,
+    #mGrade input[type=range].cgrad { -webkit-appearance: none; appearance: none;
+        height: 26px; background: transparent; }
+    #mMixBody input[type=range].cgrad::-webkit-slider-runnable-track,
+    #mGrade input[type=range].cgrad::-webkit-slider-runnable-track {
+        height: 6px; border-radius: 3px;
+        background: linear-gradient(90deg, var(--c1), var(--c2)); }
+    #mMixBody input[type=range].cgrad3::-webkit-slider-runnable-track {
+        height: 6px; border-radius: 3px;
+        background: linear-gradient(90deg, var(--c1), var(--c2), var(--c3)); }
+    #mMixBody input[type=range].cgrad::-webkit-slider-thumb,
+    #mMixBody input[type=range].cgrad3::-webkit-slider-thumb,
+    #mGrade input[type=range].cgrad::-webkit-slider-thumb {
+        -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+        background: #fff; border: 2px solid #111; margin-top: -6px;
+        box-shadow: 0 1px 4px rgba(0,0,0,.6); }
+  }
+
+  /* ==== 分级：压缩高度 + 更透 ==== */
+  @media (max-width: 900px) {
+    #mGrade .mcTabs { background: rgba(12,12,12,.42);
+                      -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+                      padding: 6px 14px 6px; }
+    #mGrade .mcStage { background: transparent; padding: 4px 0 2px; }
+    #mGrade canvas { width: min(42vw, 22vh); height: min(42vw, 22vh); }
+    #mGrade .mcBottom { background: rgba(12,12,12,.5);
+                        -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+                        padding: 6px 12px calc(10px + env(safe-area-inset-bottom)); }
+    #mGrade .mcTop { padding-top: 10px; }
+    #mGrade .mcTop .t { font-size: 14px; }
+    #mGrade .gtab { padding: 5px 12px; font-size: 11px; }
+  }
+
+  /* 分级 / 混色：与分类标签区分 */
+  @media (max-width: 900px) {
+    .msub.action {
+      background: rgba(255,213,74,.16);
+      border: 1px solid rgba(255,213,74,.45);
+      color: #ffd54a;
+      font-weight: 600;
+      border-radius: 999px;
+      padding: 6px 14px;
+      margin-left: 4px;
+    }
+    .msub.action:active { background: rgba(255,213,74,.3); }
+  }
+
+  /* 改动标记：小圆点 */
+  @media (max-width: 900px) {
+    .hasdot { position: relative; }
+    .hasdot::after {
+      content: ''; position: absolute; top: 2px; right: 2px;
+      width: 5px; height: 5px; border-radius: 50%;
+      background: #ffd54a; box-shadow: 0 0 3px rgba(255,213,74,.8);
+    }
+    #mBar .mb { position: relative; }
+    #mBar .mb.hasdot::after { top: 6px; right: calc(50% - 16px); }
+  }
+
+  /* 面板从下往上弹出 */
+  @keyframes mSlideUp {
+    from { transform: translateY(26%); opacity: 0; }
+    to   { transform: translateY(0); opacity: 1; }
+  }
+  @keyframes mFadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+  @media (max-width: 900px) {
+    #mSheet.show { animation: mSlideUp .34s cubic-bezier(.22,.8,.24,1); }
+    /* 用第二个同名动画，保证切换时能重新播放 */
+    @keyframes mSlideUp2 {
+      from { transform: translateY(30%); opacity: .35; }
+      to   { transform: translateY(0); opacity: 1; }
+    }
+    #mSheet.anim { animation: mSlideUp2 .34s cubic-bezier(.22,.8,.24,1); }
+    #mGrade.show, #mMix.show { animation: mSlideUp .36s cubic-bezier(.22,.8,.24,1); }
+    #mCurve.show { animation: mFadeIn .22s ease-out; }
+    #mSheetBody .mrow { animation: mFadeIn .24s ease-out; }
+  }
+
+  @keyframes mSlideDown {
+    from { transform: translateY(0); opacity: 1; }
+    to   { transform: translateY(30%); opacity: 0; }
+  }
+  @media (max-width: 900px) {
+    #mSheet.closing { animation: mSlideDown .24s ease-in forwards; pointer-events: none; }
+    #mGrade.closing, #mMix.closing { animation: mSlideDown .24s ease-in forwards; pointer-events: none; }
+  }
+
+  @media (max-width: 900px) {
+    #mAiCfg { display: none; position: fixed; inset: 0; z-index: 62; flex-direction: column;
+              background: rgba(14,14,14,.96); }
+    #mAiCfg.show { display: flex; }
+    #mAiCfg .mcTop { display: flex; align-items: center; padding: 12px 16px; color: #eee; }
+    #mAiCfg .mcTop .t { flex: 1; font-size: 15px; }
+    #mAiCfg .mcTop button { padding: 7px 18px; border-radius: 999px;
+      border: 1px solid rgba(255,255,255,.5); background: transparent; color: #eee; font-size: 13px; }
+  }
+
+  /* ===== AI 设置：桌面 + 手机 ===== */
+  .cfgMask {
+    position: fixed; inset: 0; z-index: 90; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,0,.58);
+    -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+  }
+  .cfgMask.show { display: flex; animation: cfgFade .16s ease-out; }
+  @keyframes cfgFade { from { opacity: 0; } to { opacity: 1; } }
+
+  .cfgCard {
+    width: 380px; max-width: calc(100vw - 32px);
+    background: #1b1b1e; border: 1px solid #2e2e34;
+    border-radius: 16px; padding: 22px;
+    box-shadow: 0 24px 70px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.04);
+    animation: cfgPop .22s cubic-bezier(.2,.8,.2,1);
+  }
+  @keyframes cfgPop {
+    from { transform: translateY(10px) scale(.98); opacity: 0; }
+    to   { transform: translateY(0) scale(1); opacity: 1; }
+  }
+
+  .cfgTitle {
+    font-size: 15px; font-weight: 600; color: #f2f2f4;
+    display: flex; align-items: center; gap: 8px;
+    margin-bottom: 18px; letter-spacing: .01em;
+  }
+  .cfgIco {
+    width: 22px; height: 22px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: rgba(74,144,217,.16); color: #7fb2f0; font-size: 12px;
+  }
+  .cfgHead { display: flex; align-items: center; margin-bottom: 18px; }
+  .cfgHead .cfgTitle { flex: 1; margin: 0; }
+  .cfgDone {
+    padding: 7px 16px; border-radius: 999px; border: 1px solid #3a3a42;
+    background: transparent; color: #dcdce0; font-size: 13px;
+  }
+
+  .cfgField { margin-bottom: 14px; }
+  .cfgField > label {
+    display: block; font-size: 11px; color: #80808a;
+    margin-bottom: 7px; letter-spacing: .04em;
+  }
+  .cfgField > input {
+    width: 100%; padding: 10px 12px; font-size: 13px; color: #e9e9ec;
+    background: #131316; border: 1px solid #2a2a31; border-radius: 10px;
+    outline: none; transition: border-color .15s, box-shadow .15s;
+  }
+  .cfgField > input::placeholder { color: #55555f; }
+  .cfgField > input:focus {
+    border-color: #4a90d9; box-shadow: 0 0 0 3px rgba(74,144,217,.16);
+  }
+
+  .cfgSeg {
+    display: flex; gap: 3px; padding: 3px;
+    background: #131316; border: 1px solid #2a2a31; border-radius: 10px;
+  }
+  .cfgSeg button {
+    flex: 1; padding: 9px 6px; border: 0; border-radius: 8px;
+    background: transparent; color: #8a8a94; font-size: 13px;
+    transition: background .15s, color .15s;
+  }
+  .cfgSeg button.on {
+    background: #2b2b33; color: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.45);
+  }
+
+  .cfgHint { font-size: 11px; color: #6b6b76; margin-top: 7px; }
+
+  .cfgActions { display: flex; gap: 10px; margin-top: 20px; }
+  .cfgBtn {
+    flex: 1; padding: 11px; border-radius: 10px; font-size: 13px;
+    border: 1px solid #2e2e35; background: #232329; color: #cfcfd4;
+    transition: background .15s, border-color .15s;
+  }
+  .cfgBtn:hover { background: #2a2a31; }
+  .cfgBtn.primary {
+    background: #3b7dd8; border-color: #3b7dd8; color: #fff; font-weight: 600;
+  }
+  .cfgBtn.primary:hover { background: #4a8ce8; border-color: #4a8ce8; }
+
+  /* 手机：全屏卡片 */
+  @media (max-width: 900px) {
+    .cfgMask.mobile { align-items: flex-start; background: rgba(10,10,12,.94);
+                      -webkit-backdrop-filter: blur(0); backdrop-filter: blur(0); }
+    .cfgMask.mobile .cfgCard {
+      width: 100%; max-width: none; height: 100%;
+      border: 0; border-radius: 0; box-shadow: none;
+      padding: calc(18px + env(safe-area-inset-top)) 18px 24px;
+      animation: cfgPop .22s cubic-bezier(.2,.8,.2,1);
+    }
+    .cfgMask.mobile .cfgField { margin-bottom: 16px; }
+    .cfgMask.mobile .cfgField > input { padding: 12px; font-size: 15px; }
+    .cfgMask.mobile .cfgSeg button { padding: 11px 6px; font-size: 14px; }
+  }
+
+
+  /* ---- 本地版补充 ---- */
+  html, body { height: 100%; }
+  body { display: grid; grid-template-rows: 52px 1fr 58px;
+         grid-template-areas: "top" "canvas" "bar";
+         background: #0e0e0f; color: #e8e8ea;
+         font-family: -apple-system, "PingFang SC", sans-serif;
+         overflow: hidden; margin: 0; }
+  #mTop { grid-area: top; }
+  #stage { grid-area: canvas; position: relative; display: flex;
+           align-items: center; justify-content: center; background: #000; overflow: hidden; }
+  #view { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #empty { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
+           align-items: center; justify-content: center; color: #7b7b85; font-size: 13px; }
+  #mBar { grid-area: bar; }
+
+  #menu { display: none; }
+  #menu.show { display: block !important; position: fixed;
+               top: calc(52px + env(safe-area-inset-top)); right: 10px; z-index: 999;
+               background: #232323; border: 1px solid #3a3a3a; border-radius: 10px;
+               box-shadow: 0 8px 24px rgba(0,0,0,.5); overflow: hidden; }
+
+  /* 曲线 / 分级 / 混色 浮层沿用手机版样式 */
+  .lvOverlay { display: none; position: fixed; inset: 0; z-index: 60;
+               background: transparent; flex-direction: column; pointer-events: none; }
+  .lvOverlay.show { display: flex; }
+  .lvOverlay .oTop { display: flex; align-items: center; padding: 12px 16px;
+                     color: #fff; pointer-events: auto;
+                     text-shadow: 0 1px 4px rgba(0,0,0,.85); }
+  .lvOverlay .oTop span { flex: 1; font-size: 15px; }
+  .lvOverlay .oTop button { padding: 7px 18px; border-radius: 999px;
+                            border: 1px solid rgba(255,255,255,.6);
+                            background: rgba(0,0,0,.35); color: #fff; font-size: 13px; }
+  .lvOverlay .oStage { flex: 1; display: flex; align-items: flex-start; justify-content: center;
+                       padding-top: 14vh; pointer-events: auto; }
+  #curveCanvas { width: min(82vw, 44vh); height: min(82vw, 44vh);
+                 background: rgba(0,0,0,.32); border-radius: 8px; touch-action: none; }
+  #gradeCanvas { width: min(74vw, 40vh); height: min(74vw, 40vh); border-radius: 50%;
+                 touch-action: none; box-shadow: 0 0 0 1px rgba(255,255,255,.18); }
+  .lvOverlay .oBottom { display: flex; align-items: center; gap: 10px;
+                        padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+                        background: rgba(18,18,20,.9); pointer-events: auto; }
+  .chDot { width: 28px; height: 28px; border-radius: 50%;
+           border: 2px solid rgba(255,255,255,.45); background: transparent; }
+  .chDot.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.25); }
+  .chDot[data-ch="rgb"] { background: #fff; }
+  .chDot[data-ch="r"] { background: #ff4d4d; border-color: #ff4d4d; }
+  .chDot[data-ch="g"] { background: #3ddc63; border-color: #3ddc63; }
+  .chDot[data-ch="b"] { background: #3d8bfd; border-color: #3d8bfd; }
+  .zones { display: flex; gap: 8px; padding: 0 16px 8px; pointer-events: auto; }
+  .zone { padding: 6px 14px; border-radius: 999px; font-size: 12px;
+          background: rgba(0,0,0,.4); color: #ccc; border: 1px solid rgba(255,255,255,.25); }
+  .zone.on { background: #fff; color: #111; border-color: #fff; font-weight: 600; }
+
+  #mixBox { background: rgba(0,0,0,.55); }
+  #mixChips { display: flex; gap: 14px; justify-content: space-around;
+              padding: 10px 16px; pointer-events: auto; }
+  .mixDot { width: 32px; height: 32px; border-radius: 50%;
+            border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+  .mixDot.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.3); }
+  #mixBody { padding: 10px 16px 20px; pointer-events: auto; }
+
 </style>
 </head>
 <body>
-  <header>
-    <button class="btn" id="pick">打开照片</button>
-    <span class="title" id="name">影野</span>
-    <button class="btn primary" id="save" disabled>导出</button>
-  </header>
+<div id="mTop">
+  <button class="mImport" id="pick">＋ 导入</button>
+  <span class="mtitle" id="name">影野</span>
+  <button class="mico" id="undo" title="撤销" disabled>↶</button>
+  <button class="mico" id="redo" title="重做" disabled>↷</button>
+  <button class="mico" id="share" title="导出" disabled>⤓</button>
+  <button class="mico" id="more" title="更多">⋯</button>
+</div>
 
-  <div id="stage">
-    <canvas id="canvas"></canvas>
-    <div id="empty">点左上角「打开照片」开始<br><span style="font-size:12px">全部在本机处理，不联网</span></div>
-  </div>
+<div id="menu">
+  <button class="mMenuItem" id="reset">重置全部参数</button>
+</div>
 
-<div class="overlay" id="curveBox">
+<div id="stage">
+  <canvas id="view"></canvas>
+  <div id="empty">点左上角「＋ 导入」开始<br><span style="font-size:11px">全部在本机处理，不联网</span></div>
+</div>
+
+<div id="mBar">
+  <button class="mb" data-cat="preset"><span class="ic">◐</span>预设</button>
+  <button class="mb" data-cat="edit"><span class="ic">☰</span>编辑</button>
+  <button class="mb" data-cat="mask"><span class="ic">◑</span>蒙版</button>
+  <button class="mb" data-cat="ai"><span class="ic">✦</span>AI 修图</button>
+</div>
+
+<div id="mSheet">
+  <div class="handle" id="mHandle"></div>
+  <div id="subBar"></div>
+  <div id="sheetBody"></div>
+</div>
+
+<div class="lvOverlay" id="curveBox">
   <div class="oTop"><span>曲线</span><button id="curveDone">完成</button></div>
   <div class="oStage"><canvas id="curveCanvas"></canvas></div>
   <div class="oBottom">
@@ -80,18 +528,18 @@
     <button class="chDot" data-ch="r"></button>
     <button class="chDot" data-ch="g"></button>
     <button class="chDot" data-ch="b"></button>
-    <button class="chDot" id="curveReset" style="border-color:#666;color:#ccc;font-size:13px">↺</button>
+    <button class="chDot" id="curveReset" style="border-color:#666">↺</button>
   </div>
 </div>
 
-<div class="overlay" id="gradeBox">
+<div class="lvOverlay" id="gradeBox">
   <div class="oTop"><span>颜色分级</span><button id="gradeDone">完成</button></div>
   <div class="zones" id="gradeZones">
     <button class="zone on" data-zone="shadow">阴影</button>
     <button class="zone" data-zone="mid">中间调</button>
     <button class="zone" data-zone="high">高光</button>
   </div>
-  <div class="oStage"><canvas id="gradeCanvas"></canvas></div>
+  <div class="oStage" style="padding-top:6vh"><canvas id="gradeCanvas"></canvas></div>
   <div class="oBottom" style="margin-top:auto">
     <span style="font-size:12px;color:#bbb">饱和</span>
     <input type="range" id="gradeSat" min="0" max="100" value="0" style="flex:1;accent-color:#fff">
@@ -99,606 +547,15 @@
   </div>
 </div>
 
-  <div id="sheet">
-    <div id="subbar"></div>
-    <div id="panel"></div>
-  </div>
+<div class="lvOverlay" id="mixBox">
+  <div class="oTop"><span>混色</span><button id="mixDone">完成</button></div>
+  <div id="mixChips" style="margin-top:auto"></div>
+  <div id="mixBody"></div>
+</div>
 
-  <div id="bar">
-    <button data-cat="preset"><span class="ic">◐</span>预设</button>
-    <button data-cat="edit"><span class="ic">☰</span>编辑</button>
-    <button data-cat="mask"><span class="ic">◑</span>蒙版</button>
-    <button data-cat="export"><span class="ic">⇪</span>导出</button>
-  </div>
+<input type="file" id="file" accept="image/*" style="display:none">
+<input type="file" id="lutFile" accept=".cube" style="display:none">
 
-  <input type="file" id="file" accept="image/*" style="display:none">
-  <input type="file" id="lutFile" accept=".cube,text/plain" style="display:none">
-
-<script type="module">
-import { processImage, parseCube, monotoneCurve } from './engine.js';
-
-const P = {
-  exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
-  temp: 0, tint: 0, vibrance: 0, saturation: 0,
-  clarity: 0, dehaze: 0, vignette: 0, grain: 0, sharpness: 0, denoise: 0,
-  curves: { rgb: [[0,0],[1,1]], r: [[0,0],[1,1]], g: [[0,0],[1,1]], b: [[0,0],[1,1]] },
-  face_smooth: 0, face_slim: 0, face_eyes: 0,
-  masks: [], lut: null,
-};
-for (const c of ['red','orange','yellow','green','aqua','blue','purple','magenta']) {
-  P[c+'_hue'] = 0; P[c+'_sat'] = 0; P[c+'_lum'] = 0;
-}
-
-const GROUPS = {
-  light: [['exposure','曝光',-1,1,0.05,2],['contrast','对比',-100,100,1,0],
-          ['highlights','高光',-100,100,1,0],['shadows','阴影',-100,100,1,0],
-          ['whites','白色',-100,100,1,0],['blacks','黑色',-100,100,1,0]],
-  color: [['temp','色温',-100,100,1,0],['tint','色调',-100,100,1,0],
-          ['vibrance','自然饱和',-100,100,1,0],['saturation','饱和',-100,100,1,0]],
-  effect: [['clarity','清晰度',-100,100,1,0],['dehaze','去雾',-100,100,1,0],
-           ['vignette','暗角',-100,100,1,0],['grain','颗粒',0,100,1,0]],
-  detail: [['sharpness','锐化',0,100,1,0],['denoise','降噪',0,100,1,0]],
-  portrait: [['face_smooth','磨皮',0,100,1,0],['face_slim','瘦脸',0,100,1,0],
-             ['face_eyes','大眼',0,100,1,0]],
-};
-
-const PRESETS = {
-  '日系清新': { exposure: .12, contrast: -6, highlights: -8, shadows: 14, temp: -6, vibrance: 10, clarity: -4 },
-  '黄昏暖调': { exposure: .08, temp: 26, tint: 4, highlights: -10, shadows: 10, vibrance: 14 },
-  '电影感':   { exposure: -.05, contrast: 14, highlights: -16, shadows: 8, saturation: -6,
-               grade_shadow_hue: 220, grade_shadow_sat: 22, grade_high_hue: 40, grade_high_sat: 18, vignette: 18 },
-  '胶片':     { contrast: -4, saturation: -8, grain: 22, vignette: 14, temp: 8 },
-  '天空更蓝': { blue_sat: 28, blue_lum: -8, aqua_sat: 12 },
-  '去灰通透': { dehaze: 22, contrast: 12, clarity: 10 },
-  '黑白':     { saturation: -100, contrast: 10 },
-};
-
-let imgCanvas = null;
-let srcData = null;
-let previewW = 0, previewH = 0;
-let cat = null, sub = 'light';
-
-const $ = id => document.getElementById(id);
-
-$('pick').onclick = () => $('file').click();
-$('file').onchange = (e) => loadFile(e.target.files[0]);
-$('lutFile').onchange = async (e) => {
-  const f = e.target.files[0];
-  if (!f) return;
-  const text = await f.text();
-  const lut = parseCube(text);
-  if (lut) { P.lut = lut; renderPanel(); render(); }
-  else { alert('这个 .cube 文件读不出来'); }
-};
-
-async function loadFile(file) {
-  if (!file) return;
-  let blobSource = file;
-
-  if (nativeBridge) {
-    try {
-      const b64 = await fileToBase64(file);
-      const res = await nativeCall('decode', { b64, name: file.name }, 20000);
-      if (res && res.ok && res.dataUrl) {
-        const resp = await fetch(res.dataUrl);
-        blobSource = await resp.blob();
-      }
-    } catch (e) {}
-  }
-
-  let bmp;
-  try {
-    bmp = await createImageBitmap(blobSource);
-  } catch (e) {
-    alert('这个格式解不开：' + file.name);
-    return;
-  }
-  imgCanvas = document.createElement('canvas');
-  const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
-  previewW = Math.round(bmp.width * scale);
-  previewH = Math.round(bmp.height * scale);
-  imgCanvas.width = previewW;
-  imgCanvas.height = previewH;
-  const ctx = imgCanvas.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bmp, 0, 0, previewW, previewH);
-  srcData = ctx.getImageData(0, 0, previewW, previewH);
-
-  const hint = await detectFaceHint(imgCanvas);
-  if (hint) P.faceHint = hint;
-  $('empty').style.display = 'none';
-  $('name').textContent = file.name;
-  $('save').disabled = false;
-  render();
-}
-
-function render() {
-  if (!srcData) return;
-  const t0 = performance.now();
-  const out = processImage(srcData.data, previewW, previewH, P);
-  const cv = $('canvas');
-  cv.width = previewW;
-  cv.height = previewH;
-  const ctx = cv.getContext('2d');
-  const id = new ImageData(out, previewW, previewH);
-  ctx.putImageData(id, 0, 0);
-  window.__lastMs = performance.now() - t0;
-}
-
-let queue = null;
-function schedule() {
-  if (queue) cancelAnimationFrame(queue);
-  queue = requestAnimationFrame(() => { queue = null; render(); });
-}
-
-/* ---------- 底部标签 ---------- */
-document.querySelectorAll('#bar button').forEach(b => {
-  b.onclick = () => openCat(b.dataset.cat, b);
-});
-
-function openCat(c, btn) {
-  if (cat === c) { closeSheet(); return; }
-  cat = c;
-  document.querySelectorAll('#bar button').forEach(x => x.classList.toggle('on', x === btn));
-  $('sheet').classList.add('show');
-  renderPanel();
-}
-
-function closeSheet() {
-  cat = null;
-  $('sheet').classList.remove('show');
-  document.querySelectorAll('#bar button').forEach(x => x.classList.remove('on'));
-}
-
-function renderPanel() {
-  const subbar = $('subbar');
-  const panel = $('panel');
-  subbar.innerHTML = ''; panel.innerHTML = '';
-
-  if (cat === 'preset') {
-    const wrap = document.createElement('div');
-    wrap.className = 'presets';
-    Object.keys(PRESETS).forEach(n => {
-      const d = document.createElement('div');
-      d.className = 'preset';
-      d.textContent = n;
-      d.onclick = () => { applyPreset(n); render(); };
-      wrap.appendChild(d);
-    });
-    panel.appendChild(wrap);
-    panel.appendChild(Object.assign(document.createElement('div'),
-      { className: 'hint', textContent: '预设只改常用参数，之后还能继续调' }));
-
-    const lutRow = document.createElement('div');
-    lutRow.className = 'presets';
-    const lutBtn = document.createElement('div');
-    lutBtn.className = 'preset';
-    lutBtn.textContent = P.lut ? '已加载 LUT · 点此更换' : '导入 LUT (.cube)';
-    lutBtn.onclick = () => $('lutFile').click();
-    lutRow.appendChild(lutBtn);
-    if (P.lut) {
-      const clear = document.createElement('div');
-      clear.className = 'preset';
-      clear.textContent = '移除 LUT';
-      clear.onclick = () => { P.lut = null; renderPanel(); render(); };
-      lutRow.appendChild(clear);
-    }
-    panel.appendChild(lutRow);
-    return;
-  }
-
-  if (cat === 'mask') {
-    const list = document.createElement('div');
-    list.className = 'presets';
-    (P.masks || []).forEach((mk, i) => {
-      const d = document.createElement('div');
-      d.className = 'preset';
-      d.textContent = (mk.type === 'linear' ? '线性' : '径向') + ' ' + (i + 1);
-      d.onclick = () => {
-        P.masks.splice(i, 1);
-        renderPanel(); render();
-      };
-      list.appendChild(d);
-    });
-    panel.appendChild(list);
-
-    const add = document.createElement('div');
-    add.className = 'presets';
-    [['linear','+ 线性渐变'],['radial','+ 径向']].forEach(([t, n]) => {
-      const d = document.createElement('div');
-      d.className = 'preset';
-      d.textContent = n;
-      d.onclick = () => {
-        P.masks = P.masks || [];
-        P.masks.push({
-          type: t,
-          geo: t === 'linear' ? { angle: 0, x: 0.5, y: 0.5 }
-                              : { x: 0.5, y: 0.5, rx: 0.25, ry: 0.25, feather: 0.5 },
-          params: { exposure: 0, contrast: 0, saturation: 0, temp: 0 },
-        });
-        renderPanel();
-      };
-      add.appendChild(d);
-    });
-    panel.appendChild(add);
-
-    const cur = (P.masks || [])[P.masks.length - 1];
-    if (cur) {
-      panel.appendChild(Object.assign(document.createElement('div'),
-        { className: 'hint', textContent: '调整的是最后一个蒙版；点上面的方块可删除' }));
-      [['exposure','曝光',-1,1,0.05,2],['contrast','对比',-100,100,1,0],
-       ['saturation','饱和',-100,100,1,0],['temp','色温',-100,100,1,0]].forEach(([k,label,min,max,step,dec]) => {
-        const row = document.createElement('div');
-        row.className = 'row';
-        row.innerHTML = `<label>${label}</label>
-          <input type="range" min="${min}" max="${max}" step="${step}" value="${cur.params[k] || 0}">
-          <span class="val">${fmt(cur.params[k] || 0, dec)}</span>`;
-        const inp = row.querySelector('input');
-        const val = row.querySelector('.val');
-        inp.oninput = () => { cur.params[k] = Number(inp.value); val.textContent = fmt(cur.params[k], dec); schedule(); };
-        panel.appendChild(row);
-      });
-    } else {
-      panel.appendChild(Object.assign(document.createElement('div'),
-        { className: 'hint', textContent: '还没有蒙版，先加一个' }));
-    }
-    return;
-  }
-
-  if (cat === 'export') {
-    const fmt = document.createElement('div');
-    fmt.className = 'presets';
-    [['png','PNG 无损'],['jpeg','JPEG']].forEach(([v,n]) => {
-      const d = document.createElement('div');
-      d.className = 'preset';
-      d.textContent = n;
-      d.onclick = () => doExport(v);
-      fmt.appendChild(d);
-    });
-    panel.appendChild(fmt);
-    panel.appendChild(Object.assign(document.createElement('div'),
-      { className: 'hint', textContent: '导出按原图尺寸重新计算，可能需要几秒' }));
-    return;
-  }
-
-  // 编辑
-  const subs = [['light','亮度'],['color','颜色'],['effect','效果'],['detail','细节'],['portrait','人像']];
-  subs.forEach(([k,n]) => {
-    const b = document.createElement('button');
-    b.className = 'sub' + (sub === k ? ' on' : '');
-    b.textContent = n;
-    b.onclick = () => { sub = k; renderPanel(); };
-    subbar.appendChild(b);
-  });
-
-  if (sub === 'light') {
-    const cb = document.createElement('button');
-    cb.className = 'msub';
-    cb.textContent = '∿ 曲线';
-    cb.onclick = () => curveOpen();
-    subbar.appendChild(cb);
-  }
-  if (sub === 'color') {
-    const gb = document.createElement('button');
-    gb.className = 'msub';
-    gb.textContent = '分级';
-    gb.onclick = () => gradeOpen();
-    subbar.appendChild(gb);
-  }
-
-  (GROUPS[sub] || []).forEach(([key,label,min,max,step,dec]) => {
-    const row = document.createElement('div');
-    row.className = 'row';
-    row.innerHTML = `<label>${label}</label>
-      <input type="range" min="${min}" max="${max}" step="${step}" value="${P[key]}">
-      <span class="val">${fmt(P[key], dec)}</span>`;
-    const inp = row.querySelector('input');
-    const val = row.querySelector('.val');
-    inp.oninput = () => { P[key] = Number(inp.value); val.textContent = fmt(P[key], dec); schedule(); };
-    panel.appendChild(row);
-  });
-}
-
-function fmt(v, d) { return (Number(v) >= 0 ? '+' : '') + Number(v).toFixed(d); }
-
-function applyPreset(name) {
-  const p = PRESETS[name];
-  Object.keys(p).forEach(k => { P[k] = p[k]; });
-  if (cat === 'edit') renderPanel();
-}
-
-/* ---------- 导出 ---------- */
-$('save').onclick = () => openCat('export', document.querySelector('[data-cat="export"]'));
-
-async function doExport(kind) {
-  if (!srcData) return;
-  const file = $('file').files[0];
-  const bmp = await createImageBitmap(file);
-  const w = bmp.width, h = bmp.height;
-  const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bmp, 0, 0);
-  const data = ctx.getImageData(0, 0, w, h);
-  const out = processImage(data.data, w, h, P);
-  ctx.putImageData(new ImageData(out, w, h), 0, 0);
-  cv.toBlob((blob) => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'yingye.' + (kind === 'png' ? 'png' : 'jpg');
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  }, kind === 'png' ? 'image/png' : 'image/jpeg', 0.95);
-}
-
-
-
-/* ---------- 原生桥（RAW 解码 / 人脸关键点） ---------- */
-const nativeBridge = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.yingye) || null;
-const nativeCbs = {};
-
-window.__nativeResult = function (id, payload) {
-  const cb = nativeCbs[id];
-  if (cb) { delete nativeCbs[id]; cb(payload); }
-};
-
-function nativeCall(action, data, timeoutMs) {
-  return new Promise((resolve) => {
-    if (!nativeBridge) { resolve(null); return; }
-    const id = 'r' + Math.random().toString(36).slice(2);
-    nativeCbs[id] = resolve;
-    nativeBridge.postMessage({ action, id, data });
-    setTimeout(() => {
-      if (nativeCbs[id]) { delete nativeCbs[id]; resolve(null); }
-    }, timeoutMs || 20000);
-  });
-}
-
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => {
-      const s = String(fr.result);
-      resolve(s.includes(',') ? s.split(',')[1] : s);
-    };
-    fr.onerror = reject;
-    fr.readAsDataURL(file);
-  });
-}
-
-/* 用 Vision 找人脸关键点 */
-async function detectFaceHint(canvas) {
-  if (!nativeBridge) return null;
-  try {
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-    const res = await nativeCall('face', { b64: dataUrl }, 8000);
-    if (res && res.ok && res.box) {
-      return { box: res.box, eyes: res.eyes || null };
-    }
-  } catch (e) {}
-  return null;
-}
-
-/* ---------- 曲线编辑器 ---------- */
-const MC = { ch: 'rgb', drag: -1 };
-let curveTimer = null;
-
-function curvePts() {
-  return (P.curves[MC.ch] || [[0, 0], [1, 1]]).slice().sort((a, b) => a[0] - b[0]);
-}
-
-function curveOpen() {
-  $('curveBox').classList.add('show');
-  MC.ch = 'rgb';
-  document.querySelectorAll('#curveBox .chDot').forEach(b => b.classList.toggle('on', b.dataset.ch === 'rgb'));
-  requestAnimationFrame(() => { curveResize(); curveDraw(); });
-}
-
-function curveResize() {
-  const cv = $('curveCanvas');
-  const r = cv.getBoundingClientRect();
-  cv.width = Math.max(140, Math.round(r.width));
-  cv.height = Math.max(140, Math.round(r.height));
-}
-
-function curveDraw() {
-  const cv = $('curveCanvas');
-  if (!cv.width) return;
-  const ctx = cv.getContext('2d');
-  const W = cv.width, H = cv.height;
-  ctx.clearRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(255,255,255,.15)';
-  for (let i = 1; i < 4; i++) {
-    ctx.beginPath(); ctx.moveTo(i * W / 4, 0); ctx.lineTo(i * W / 4, H); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, i * H / 4); ctx.lineTo(W, i * H / 4); ctx.stroke();
-  }
-  ctx.strokeStyle = 'rgba(255,255,255,.22)';
-  ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(W, 0); ctx.stroke();
-
-  const color = MC.ch === 'rgb' ? '#fff' : MC.ch === 'r' ? '#ff5a5a' : MC.ch === 'g' ? '#4fbf5f' : '#4a90d9';
-  const lut = monotoneCurve(curvePts(), 128);
-  ctx.strokeStyle = color; ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (let i = 0; i < 128; i++) {
-    const x = i / 127, y = lut[i];
-    const px = x * W, py = (1 - y) * H;
-    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-  }
-  ctx.stroke();
-
-  curvePts().forEach(pt => {
-    ctx.beginPath();
-    ctx.arc(pt[0] * W, (1 - pt[1]) * H, 6, 0, Math.PI * 2);
-    ctx.fillStyle = '#111'; ctx.fill();
-    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
-  });
-}
-
-function easeCurve() {
-  clearTimeout(curveTimer);
-  curveTimer = setTimeout(() => render(), 180);
-}
-
-function curveBind() {
-  const cv = $('curveCanvas');
-  const norm = (e) => {
-    const r = cv.getBoundingClientRect();
-    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
-            Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height))];
-  };
-  const hit = (e) => {
-    const r = cv.getBoundingClientRect();
-    const x = e.clientX - r.left, y = e.clientY - r.top;
-    let best = -1, bd = 22;
-    curvePts().forEach((pt, i) => {
-      const d = Math.hypot(pt[0] * r.width - x, (1 - pt[1]) * r.height - y);
-      if (d < bd) { bd = d; best = i; }
-    });
-    return best;
-  };
-
-  cv.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    const pts = P.curves[MC.ch];
-    let idx = hit(e);
-    if (idx < 0) {
-      const [nx, ny] = norm(e);
-      pts.push([nx, ny]);
-      pts.sort((a, b) => a[0] - b[0]);
-      idx = pts.findIndex(pt => Math.abs(pt[0] - nx) < 1e-6);
-    }
-    MC.drag = idx;
-    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-    curveDraw();
-  });
-  cv.addEventListener('pointermove', (e) => {
-    if (MC.drag < 0) return;
-    const pts = P.curves[MC.ch];
-    const [nx, ny] = norm(e);
-    pts[MC.drag][1] = ny;
-    if (MC.drag > 0 && MC.drag < pts.length - 1) {
-      pts[MC.drag][0] = nx;
-      const cur = pts[MC.drag];
-      pts.sort((a, b) => a[0] - b[0]);
-      MC.drag = pts.indexOf(cur);
-    }
-    curveDraw(); easeCurve();
-  });
-  cv.addEventListener('pointerup', () => { MC.drag = -1; curveDraw(); });
-
-  document.querySelectorAll('#curveBox .chDot[data-ch]').forEach(b => {
-    b.onclick = () => {
-      MC.ch = b.dataset.ch;
-      document.querySelectorAll('#curveBox .chDot').forEach(x => x.classList.toggle('on', x === b));
-      curveDraw();
-    };
-  });
-  $('curveReset').onclick = () => {
-    P.curves[MC.ch] = [[0, 0], [1, 1]];
-    curveDraw(); render();
-  };
-  $('curveDone').onclick = () => { $('curveBox').classList.remove('show'); render(); };
-}
-
-/* ---------- 颜色分级 ---------- */
-const MG = { zone: 'shadow', hue: 0, sat: 0 };
-const MG_KEY = {
-  shadow: ['grade_shadow_hue', 'grade_shadow_sat'],
-  mid: ['grade_mid_hue', 'grade_mid_sat'],
-  high: ['grade_high_hue', 'grade_high_sat'],
-};
-
-function gradeOpen() {
-  $('gradeBox').classList.add('show');
-  gradeLoad();
-  requestAnimationFrame(() => { gradeResize(); gradeDraw(); });
-}
-
-function gradeLoad() {
-  const [hk, sk] = MG_KEY[MG.zone];
-  MG.hue = Number(P[hk] ?? 0);
-  MG.sat = Number(P[sk] ?? 0);
-  $('gradeSat').value = MG.sat;
-  $('gradeSatVal').textContent = Math.round(MG.sat);
-  document.querySelectorAll('#gradeZones .zone').forEach(b => b.classList.toggle('on', b.dataset.zone === MG.zone));
-}
-
-function gradeResize() {
-  const cv = $('gradeCanvas');
-  const r = cv.getBoundingClientRect();
-  cv.width = Math.round(r.width);
-  cv.height = Math.round(r.height);
-}
-
-function gradeDraw() {
-  const cv = $('gradeCanvas');
-  if (!cv.width) return;
-  const ctx = cv.getContext('2d');
-  const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 2;
-  ctx.clearRect(0, 0, W, H);
-
-  for (let ang = 0; ang < 360; ang += 3) {
-    const a0 = (ang - 1.5) * Math.PI / 180, a1 = (ang + 1.5) * Math.PI / 180;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, R, a0, a1);
-    ctx.closePath();
-    ctx.fillStyle = `hsl(${ang},100%,55%)`;
-    ctx.fill();
-  }
-  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
-  g.addColorStop(0, 'rgba(255,255,255,.95)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
-
-  if (MG.sat > 0.5) {
-    const a = MG.hue * Math.PI / 180;
-    const d = (MG.sat / 100) * R;
-    const px = cx + Math.cos(a) * d, py = cy + Math.sin(a) * d;
-    ctx.beginPath(); ctx.arc(px, py, 10, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fill();
-    ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
-  }
-}
-
-function gradeBind() {
-  const cv = $('gradeCanvas');
-  const pick = (e) => {
-    const r = cv.getBoundingClientRect();
-    const x = e.clientX - r.left - r.width / 2;
-    const y = e.clientY - r.top - r.height / 2;
-    const R = Math.min(r.width, r.height) / 2;
-    MG.sat = Math.round(Math.min(1, Math.hypot(x, y) / R) * 100);
-    MG.hue = Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360);
-    const [hk, sk] = MG_KEY[MG.zone];
-    P[hk] = MG.hue; P[sk] = MG.sat;
-    $('gradeSat').value = MG.sat;
-    $('gradeSatVal').textContent = MG.sat;
-    gradeDraw();
-    easeCurve();
-  };
-  cv.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); pick(e);
-    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-  });
-  cv.addEventListener('pointermove', (e) => { if (e.buttons) pick(e); });
-
-  $('gradeSat').oninput = (e) => {
-    MG.sat = Number(e.target.value);
-    $('gradeSatVal').textContent = MG.sat;
-    P[MG_KEY[MG.zone][1]] = MG.sat;
-    gradeDraw(); easeCurve();
-  };
-  document.querySelectorAll('#gradeZones .zone').forEach(b => {
-    b.onclick = () => { MG.zone = b.dataset.zone; gradeLoad(); gradeDraw(); };
-  });
-  $('gradeDone').onclick = () => { $('gradeBox').classList.remove('show'); render(); };
-}
-
-curveBind();
-gradeBind();
-
-window.__yingye = { P, render, processImage, get state() { return { previewW, previewH, lastMs: window.__lastMs }; } };
-</script>
+<script type="module" src="./app.js"></script>
 </body>
 </html>
