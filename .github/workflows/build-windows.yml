@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "发布到哪�?tag（例�?v1.0.0�?
+        description: "release tag"
         required: true
         default: "v1.0.0"
   push:
@@ -31,18 +31,12 @@ jobs:
 
       - name: Build
         run: |
-          pyinstaller --noconfirm --onedir --windowed --name "Yingye" `
-            --icon icon/icon.ico `
-            --add-data "luts;luts" --add-data "models;models" `
-            --collect-all pillow_heif `
-            --collect-all rawpy `
-            --hidden-import webview.platforms.edgechromium `
-            --hidden-import webview.platforms.winforms `
-            desktop.py
+          pyinstaller --noconfirm --onedir --windowed --name "Yingye" --icon icon/icon.ico --add-data "luts;luts" --add-data "models;models" --collect-all pillow_heif --collect-all rawpy --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms desktop.py
 
       - name: Zip
         run: |
-          Compress-Archive -Path dist\Yingye\* -DestinationPath yingye-win64.zip
+          Compress-Archive -Path dist/Yingye -DestinationPath yingye-win64.zip -Force
+          Get-Item yingye-win64.zip | Select-Object Length
 
       - name: Upload to release
         uses: softprops/action-gh-release@v2
