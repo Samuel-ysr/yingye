@@ -518,6 +518,38 @@
     border-top: 1px solid rgba(255,255,255,.08);
   }
   #mSheet { bottom: calc(58px + var(--sai-bottom, 0px)) !important; }
+
+  /* 面板内容滚动 + 宽度自适应 */
+  #mSheet { width: 100%; box-sizing: border-box; }
+  #sheetBody { flex: 1 1 auto; width: 100%; overflow-y: auto;
+               -webkit-overflow-scrolling: touch; padding-bottom: 10px; }
+  .mchips { width: 100%; }
+  .mgrid { width: 100%; }
+
+  /* 浮层顶部避开刘海/状态栏 */
+  .lvOverlay .oTop { padding-top: calc(10px + var(--sai-top, 0px)); }
+  .lvOverlay .oBottom { padding-bottom: calc(16px + var(--sai-bottom, 0px)); }
+
+  /* AI 设置浮层 */
+  #aiCfg { display: none; position: fixed; inset: 0; z-index: 80;
+           background: rgba(10,10,12,.96); flex-direction: column; }
+  #aiCfg.show { display: flex; }
+  #aiCfg .cTop { display: flex; align-items: center;
+                 padding: calc(14px + var(--sai-top, 0px)) 18px 10px; color: #eee; }
+  #aiCfg .cTop span { flex: 1; font-size: 15px; }
+  #aiCfg .cTop button { padding: 7px 18px; border-radius: 999px;
+                        border: 1px solid rgba(255,255,255,.5);
+                        background: transparent; color: #eee; font-size: 13px; }
+  #aiCfg .cBody { padding: 0 18px calc(20px + var(--sai-bottom, 0px)); }
+  #aiCfg label { display: block; font-size: 11px; color: #80808a; margin: 12px 0 6px; }
+  #aiCfg input { width: 100%; padding: 11px 12px; font-size: 14px; color: #eee;
+                 background: #131316; border: 1px solid #2a2a31; border-radius: 10px; }
+  #aiCfg .seg { display: flex; gap: 4px; padding: 4px; background: #131316;
+                border: 1px solid #2a2a31; border-radius: 10px; }
+  #aiCfg .seg button { flex: 1; padding: 10px; border: 0; border-radius: 8px;
+                       background: transparent; color: #8a8a94; font-size: 13px; }
+  #aiCfg .seg button.on { background: #2b2b33; color: #fff; font-weight: 600; }
+  #aiCfg .hint { font-size: 11px; color: #6b6b76; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -550,6 +582,26 @@
   <div class="handle" id="mHandle"></div>
   <div id="subBar"></div>
   <div id="sheetBody"></div>
+</div>
+
+<div id="aiCfg">
+  <div class="cTop"><span>AI 设置</span><button id="aiCfgDone">完成</button></div>
+  <div class="cBody">
+    <label>理解方式</label>
+    <div class="seg">
+      <button id="aiModeRules">词表理解</button>
+      <button id="aiModeApi">接入 API</button>
+    </div>
+    <div id="aiApiFields" style="display:none">
+      <label>接口地址</label>
+      <input id="aiBase" placeholder="https://api.deepseek.com" spellcheck="false">
+      <label>模型名</label>
+      <input id="aiModel" placeholder="deepseek-flash" spellcheck="false">
+      <label>API Key</label>
+      <input id="aiKey" type="password" placeholder="sk-..." spellcheck="false">
+      <div class="hint">Key 只存在这台手机上</div>
+    </div>
+  </div>
 </div>
 
 <div class="lvOverlay" id="curveBox">

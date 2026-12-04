@@ -677,6 +677,10 @@ let queue = null, liveTimer = null;
 const $ = (id) => document.getElementById(id);
 
 /* ================= 渲染 ================= */
+function targetParams() {
+  return (activeMask >= 0 && P.masks[activeMask]) ? P.masks[activeMask].params : P;
+}
+
 function snapshot() {
   return JSON.stringify({ P: { ...P, masks: P.masks, lut: null }, mask: activeMask });
 }
@@ -883,12 +887,10 @@ function renderPanel() {
     });
     body.appendChild(wrap);
 
-    const lut = document.createElement('button');
-    lut.className = 'mbtn2';
-    lut.style.width = '100%';
-    lut.textContent = P.lut ? '更换 LUT' : '导入 LUT (.cube)';
-    lut.onclick = () => $('lutFile').click();
-    body.appendChild(lut);
+    const tip = document.createElement('div');
+    tip.className = 'mh';
+    tip.textContent = '点一下直接套用，之后还能继续调';
+    body.appendChild(tip);
     return;
   }
 
@@ -919,6 +921,12 @@ function renderPanel() {
       mb.textContent = '混色';
       mb.onclick = () => mixOpen();
       subbar.appendChild(mb);
+    }
+    if (activeMask >= 0) {
+      const hint = document.createElement('div');
+      hint.className = 'mh';
+      hint.textContent = '正在调整：蒙版 ' + (activeMask + 1) + '（只影响选区）';
+      body.appendChild(hint);
     }
     GROUPS[M.sub][1].forEach(([key,label,min,max,step,dec]) => {
       body.appendChild(sliderRow(key, label, min, max, step, dec));
@@ -964,15 +972,20 @@ function renderPanel() {
     body.appendChild(grid);
 
     if (activeMask >= 0) {
-      const mk = P.masks[activeMask];
-      [['exposure','曝光',-1,1,0.05,2],['contrast','对比',-100,100,1,0],
-       ['saturation','饱和',-100,100,1,0],['temp','色温',-100,100,1,0]].forEach(([k,l,a,b2,s2,d2]) => {
-        body.appendChild(sliderRow(k, l, a, b2, s2, d2, mk.params));
-      });
+      const go = document.createElement('button');
+      go.className = 'mbtn2';
+      go.style.cssText = 'width:100%;background:#ffd54a;border-color:#ffd54a;color:#111;font-weight:600';
+      go.textContent = '去「编辑」调这个蒙版';
+      go.onclick = () => {
+        M.sub = 0;
+        const btn = document.querySelector('#mBar .mb[data-cat="edit"]');
+        openCat('edit', btn);
+      };
+      body.appendChild(go);
+
       const del = document.createElement('button');
       del.className = 'mbtn2';
-      del.style.color = '#e08a8a';
-      del.style.width = '100%';
+      del.style.cssText = 'width:100%;color:#e08a8a;margin-top:6px';
       del.textContent = '删除蒙版';
       del.onclick = () => {
         P.masks.splice(activeMask, 1);
@@ -981,6 +994,13 @@ function renderPanel() {
       };
       body.appendChild(del);
     }
+
+    const tip = document.createElement('div');
+    tip.className = 'mh';
+    tip.textContent = activeMask >= 0
+      ? '当前蒙版：编辑里的滑杆只作用于这块选区'
+      : '当前是整张图片，编辑里的滑杆调全图';
+    body.appendChild(tip);
     return;
   }
 
@@ -1000,10 +1020,17 @@ function renderPanel() {
     go.onclick = () => aiApply(ta.value);
     body.appendChild(go);
 
+    const cfg = document.createElement('button');
+    cfg.className = 'mbtn2';
+    cfg.style.cssText = 'width:100%;margin-top:6px';
+    cfg.textContent = '⚙ AI 设置（词表 / 接入 API）';
+    cfg.onclick = () => aiCfgOpen();
+    body.appendChild(cfg);
+
     const tip = document.createElement('div');
     tip.className = 'mh';
     tip.id = 'aiTip';
-    tip.textContent = '本机运行，不需要联网';
+    tip.textContent = '当前：' + (AI_CFG.mode === 'api' ? '接入 API' : '词表理解（离线）');
     body.appendChild(tip);
     return;
   }
@@ -1043,10 +1070,24 @@ const AI_RULES = [
   [/暖|黄昏/, 'warm'], [/冷|蓝/, 'cool'],
 ];
 
-function aiApply(text) {
+async function aiApply(text) {
   const t = (text || '').trim();
   const tip = $('aiTip');
   if (!t) { tip.textContent = '先说一句想怎么修'; return; }
+  if (AI_CFG.mode === 'api' && AI_CFG.key) {
+    tip.textContent = 'AI 理解中…';
+    const r = await aiAsk(t);
+    if (r && r.params) {
+      Object.entries(r.params).forEach(([k, v]) => {
+        if (typeof P[k] === 'number' && typeof v === 'number') P[k] = v;
+      });
+      tip.textContent = 'AI：' + (r.reason || '已应用');
+      renderPanel(); schedule(); pushHistory();
+      return;
+    }
+    tip.textContent = 'API 调用失败，改用离线词表';
+  }
+
   const hits = [];
   AI_RULES.forEach(([re, key]) => { if (re.test(t)) hits.push(key); });
 
@@ -1085,6 +1126,83 @@ function aiApply(text) {
     tip.textContent = '已按「' + t + '」调整';
   }
   renderPanel(); schedule(); pushHistory();
+}
+
+
+/* ================= AI 设置 ================= */
+let AI_CFG = (() => {
+  try {
+    return Object.assign({ mode: 'rules', base_url: 'https://api.deepseek.com',
+                           model: 'deepseek-flash', key: '' },
+                         JSON.parse(localStorage.getItem('aiCfg') || '{}'));
+  } catch (e) {
+    return { mode: 'rules', base_url: 'https://api.deepseek.com', model: 'deepseek-flash', key: '' };
+  }
+})();
+
+function aiCfgSave(patch) {
+  AI_CFG = Object.assign(AI_CFG, patch);
+  localStorage.setItem('aiCfg', JSON.stringify(AI_CFG));
+}
+
+function aiCfgOpen() {
+  $('aiCfg').classList.add('show');
+  aiCfgFill();
+}
+
+function aiCfgFill() {
+  const isApi = AI_CFG.mode === 'api';
+  $('aiModeRules').classList.toggle('on', !isApi);
+  $('aiModeApi').classList.toggle('on', isApi);
+  $('aiApiFields').style.display = isApi ? '' : 'none';
+  $('aiBase').value = AI_CFG.base_url || '';
+  $('aiModel').value = AI_CFG.model || '';
+  $('aiKey').value = '';
+}
+
+function aiCfgBind() {
+  $('aiModeRules').onclick = () => { AI_CFG.mode = 'rules'; aiCfgFill(); };
+  $('aiModeApi').onclick = () => { AI_CFG.mode = 'api'; aiCfgFill(); };
+  $('aiCfgDone').onclick = () => {
+    const key = $('aiKey').value.trim();
+    aiCfgSave({
+      mode: AI_CFG.mode,
+      base_url: $('aiBase').value.trim(),
+      model: $('aiModel').value.trim(),
+      key: key || AI_CFG.key,
+    });
+    $('aiCfg').classList.remove('show');
+    renderPanel();
+  };
+}
+
+/* 调大模型；失败返回 null */
+async function aiAsk(text) {
+  if (!AI_CFG.key) return null;
+  const base = (AI_CFG.base_url || '').replace(/\/+$/, '');
+  const url = base + '/chat/completions';
+  const body = {
+    model: AI_CFG.model || 'deepseek-flash',
+    messages: [
+      { role: 'system', content: '你是照片调色助手。只输出 JSON：{"params":{...},"reason":"..."}，参数只能是 exposure/contrast/highlights/shadows/whites/blacks/temp/tint/vibrance/saturation/clarity/dehaze/vignette/grain/face_smooth/face_slim/face_eyes。' },
+      { role: 'user', content: text },
+    ],
+    temperature: 0.3,
+  };
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + AI_CFG.key },
+      body: JSON.stringify(body),
+    });
+    const d = await res.json();
+    const content = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+    if (!content) return null;
+    const m = content.match(/\{[\s\S]*\}/);
+    return m ? JSON.parse(m[0]) : null;
+  } catch (e) {
+    return null;
+  }
 }
 
 /* ================= 曲线 ================= */
@@ -1346,6 +1464,7 @@ $('lutFile').onchange = async (e) => {
 curveBind();
 gradeBind();
 mixBind();
+aiCfgBind();
 $('mHandle').onclick = () => closeSheet();
 syncTop();
 renderPanel();
