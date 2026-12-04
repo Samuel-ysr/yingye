@@ -11,13 +11,14 @@
   #mGrade, #mMix, #mAiCfg { display: none; }
 
   @media (max-width: 900px) {
-    body { grid-template-columns: 1fr; grid-template-rows: 52px 1fr 58px;
+    body { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto;
            grid-template-areas: "top" "canvas" "bar"; }
     .top { display: none !important; }
     .left, .right, .film { display: none !important; }
 
     /* 顶栏 */
-    #mTop { display: flex; grid-area: top; align-items: center; gap: 6px; padding: 0 10px;
+    #mTop { display: flex; grid-area: top; align-items: center; gap: 6px;
+           padding: calc(env(safe-area-inset-top, 0px) + 8px) 10px 8px;
             background: rgba(16,16,16,.86);
             -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
             border-bottom: 1px solid rgba(255,255,255,.08); }
@@ -41,7 +42,8 @@
     .mMenuItem:active { background: #333; }
 
     /* 底部工具条 */
-    #mBar { display: flex; grid-area: bar; align-items: stretch;
+    #mBar { display: flex; grid-area: bar; align-items: stretch; position: relative; z-index: 40;
+           padding-bottom: env(safe-area-inset-bottom, 0px);
             background: rgba(14,14,14,.86);
             -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
             border-top: 1px solid rgba(255,255,255,.08); }
@@ -52,7 +54,8 @@
     #mBar .mb.on { color: #ffd54a; }
 
     /* 面板：固定矮高度 + 内部滚动 + 半透明 */
-    #mSheet { position: fixed; left: 0; right: 0; bottom: 58px; z-index: 30;
+    #mSheet { position: fixed; left: 0; right: 0;
+              bottom: calc(58px + env(safe-area-inset-bottom, 0px)); z-index: 30;
               background: rgba(22,22,22,.78);
               -webkit-backdrop-filter: blur(18px) saturate(1.2);
               backdrop-filter: blur(18px) saturate(1.2);
