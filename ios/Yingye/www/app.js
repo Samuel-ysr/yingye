@@ -1,4 +1,4 @@
-import { processImage, parseCube, monotoneCurve } from './engine.js';
+import { processImage, parseCube, monotoneCurve, buildBrushAlpha } from './engine.js';
 
 /* ================= 参数 ================= */
 const P = {
@@ -71,6 +71,8 @@ let activeMask = -1;
 let M = { cat: null, sub: 0 };
 let history = [], histIdx = -1;
 let queue = null, liveTimer = null;
+const BRUSH = { on: false, mask: -1, drawing: false };
+let guideTimer = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -126,7 +128,117 @@ function render() {
   const cv = $('view');
   cv.width = previewW;
   cv.height = previewH;
-  cv.getContext('2d').putImageData(new ImageData(out, previewW, previewH), 0, 0);
+  const ctx = cv.getContext('2d');
+  ctx.putImageData(new ImageData(out, previewW, previewH), 0, 0);
+  drawMaskOverlay(ctx);
+}
+
+/* 叠加显示当前蒙版范围 */
+function drawMaskOverlay(ctx) {
+  if (M.cat !== 'mask' || activeMask < 0) return;
+  const mk = P.masks[activeMask];
+  if (!mk) return;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(74,144,217,.35)';
+  ctx.strokeStyle = 'rgba(120,180,255,.9)';
+  ctx.lineWidth = Math.max(2, previewW / 300);
+
+  if (mk.type === 'linear') {
+    const a = (Number(mk.geo.angle || 0) * Math.PI) / 180;
+    const cx = Number(mk.geo.x ?? 0.5) * previewW;
+    const cy = Number(mk.geo.y ?? 0.5) * previewH;
+    const R = Math.max(previewW, previewH);
+    const nx = -Math.sin(a), ny = Math.cos(a);
+    const dx = Math.cos(a), dy = Math.sin(a);
+    ctx.beginPath();
+    ctx.moveTo(cx - dx * R, cy - dy * R);
+    ctx.lineTo(cx + dx * R, cy + dy * R);
+    ctx.lineTo(cx + dx * R + nx * R, cy + dy * R + ny * R);
+    ctx.lineTo(cx - dx * R + nx * R, cy - dy * R + ny * R);
+    ctx.closePath();
+    ctx.globalAlpha = 0.28;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - dx * R, cy - dy * R);
+    ctx.lineTo(cx + dx * R, cy + dy * R);
+    ctx.stroke();
+  } else if (mk.type === 'radial') {
+    const cx = Number(mk.geo.x ?? 0.5) * previewW;
+    const cy = Number(mk.geo.y ?? 0.5) * previewH;
+    const rx = Math.max(4, Number(mk.geo.rx ?? 0.25) * previewW);
+    const ry = Math.max(4, Number(mk.geo.ry ?? 0.25) * previewH);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.globalAlpha = 0.28;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.stroke();
+  } else if (mk.type === 'brush') {
+    const pts = (mk.brush && mk.brush.points) || [];
+    if (pts.length) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(120,180,255,.55)';
+      ctx.lineWidth = Math.max(4, (mk.brush.size || 0.06) * previewW);
+      ctx.beginPath();
+      pts.forEach(([nx, ny], i) => {
+        const x = nx * previewW, y = ny * previewH;
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function showMaskGuide() {
+  clearTimeout(guideTimer);
+  render();
+}
+
+/* ================= 画笔绘制 ================= */
+function brushPoint(e) {
+  const cv = $('view');
+  const r = cv.getBoundingClientRect();
+  return [
+    Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+    Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
+  ];
+}
+
+function brushBind() {
+  const cv = $('view');
+  cv.addEventListener('pointerdown', (e) => {
+    if (!BRUSH.on || M.cat !== 'mask' || activeMask < 0) return;
+    const mk = P.masks[activeMask];
+    if (!mk || mk.type !== 'brush') return;
+    e.preventDefault();
+    BRUSH.drawing = true;
+    mk.brush.points = mk.brush.points || [];
+    mk.brush.points.push(brushPoint(e));
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    render();
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!BRUSH.drawing || !BRUSH.on) return;
+    const mk = P.masks[activeMask];
+    if (!mk) return;
+    mk.brush.points.push(brushPoint(e));
+    render();
+  });
+  const stop = () => {
+    if (!BRUSH.drawing) return;
+    BRUSH.drawing = false;
+    const mk = P.masks[activeMask];
+    if (mk) mk.alpha = buildBrushAlpha(mk);
+    schedule();
+    pushHistory();
+  };
+  cv.addEventListener('pointerup', stop);
+  cv.addEventListener('pointercancel', stop);
+  cv.addEventListener('pointerleave', stop);
 }
 
 /* ================= 载入图片 ================= */
@@ -251,6 +363,7 @@ function openCat(cat, btn) {
 
 function closeSheet() {
   M.cat = null;
+  BRUSH.on = false;
   const sh = $('mSheet');
   sh.classList.add('closing');
   setTimeout(() => {
@@ -258,6 +371,7 @@ function closeSheet() {
     document.body.classList.remove('mobile-sheet-open');
   }, 220);
   document.querySelectorAll('#mBar .mb').forEach(x => x.classList.remove('on'));
+  schedule();
 }
 
 function replayAnim() {
@@ -347,20 +461,21 @@ function renderPanel() {
     const all = document.createElement('div');
     all.className = 'mchip2' + (activeMask < 0 ? ' on' : '');
     all.textContent = '🌐 整张图片';
-    all.onclick = () => { activeMask = -1; renderPanel(); };
+    all.onclick = () => { activeMask = -1; renderPanel(); schedule(); };
     chips.appendChild(all);
     P.masks.forEach((mk, i) => {
       const c = document.createElement('div');
       c.className = 'mchip2' + (activeMask === i ? ' on' : '');
-      c.textContent = (mk.type === 'linear' ? '线性' : '径向') + ' ' + (i + 1);
-      c.onclick = () => { activeMask = i; renderPanel(); };
+      const nm = mk.type === 'linear' ? '线性' : mk.type === 'radial' ? '径向' : '画笔';
+      c.textContent = nm + ' ' + (i + 1);
+      c.onclick = () => { activeMask = i; renderPanel(); schedule(); };
       chips.appendChild(c);
     });
     body.appendChild(chips);
 
     const grid = document.createElement('div');
     grid.className = 'mgrid';
-    [['linear','+ 线性'],['radial','+ 径向']].forEach(([t,n]) => {
+    [['linear','+ 线性'],['radial','+ 径向'],['brush','+ 画笔']].forEach(([t,n]) => {
       const b = document.createElement('button');
       b.className = 'mbtn2';
       b.textContent = n;
@@ -368,7 +483,9 @@ function renderPanel() {
         P.masks.push({
           type: t,
           geo: t === 'linear' ? { angle: 0, x: .5, y: .5 }
-                              : { x: .5, y: .5, rx: .25, ry: .25, feather: .5 },
+                              : t === 'radial' ? { x: .5, y: .5, rx: .25, ry: .25, feather: .5 }
+                              : {},
+          brush: t === 'brush' ? { size: 0.06, erase: false, points: [] } : undefined,
           params: { exposure: 0, contrast: 0, saturation: 0, temp: 0 },
         });
         activeMask = P.masks.length - 1;
@@ -377,6 +494,50 @@ function renderPanel() {
       grid.appendChild(b);
     });
     body.appendChild(grid);
+
+    if (activeMask >= 0 && P.masks[activeMask].type === 'brush') {
+      const mk = P.masks[activeMask];
+      mk.brush = mk.brush || { size: 0.06, erase: false, points: [] };
+
+      const pen = document.createElement('button');
+      pen.className = 'mbtn2';
+      pen.style.cssText = 'width:100%;' + (BRUSH.on ? 'background:#1f3a55;border-color:#4a90d9;color:#fff' : '');
+      pen.textContent = BRUSH.on ? '✏️ 结束绘制' : '✏️ 开始绘制';
+      pen.onclick = () => {
+        BRUSH.on = !BRUSH.on;
+        BRUSH.mask = activeMask;
+        renderPanel();
+        if (BRUSH.on) showMaskGuide();
+      };
+      body.appendChild(pen);
+
+      const sz = document.createElement('div');
+      sz.className = 'mrow';
+      sz.innerHTML = '<label>笔刷</label>' +
+        '<input type="range" min="1" max="20" step="1" value="' + Math.round(mk.brush.size * 100) + '">' +
+        '<span class="val">' + Math.round(mk.brush.size * 100) + '</span>';
+      const inp = sz.querySelector('input');
+      const out = sz.querySelector('.val');
+      inp.oninput = () => {
+        mk.brush.size = Number(inp.value) / 100;
+        out.textContent = inp.value;
+      };
+      body.appendChild(sz);
+
+      const er = document.createElement('button');
+      er.className = 'mbtn2';
+      er.style.width = '100%';
+      er.textContent = mk.brush.erase ? '橡皮：开' : '橡皮：关';
+      er.onclick = () => { mk.brush.erase = !mk.brush.erase; renderPanel(); };
+      body.appendChild(er);
+
+      const clr = document.createElement('button');
+      clr.className = 'mbtn2';
+      clr.style.cssText = 'width:100%;color:#e08a8a';
+      clr.textContent = '清空笔迹';
+      clr.onclick = () => { mk.brush.points = []; mk.alpha = null; schedule(); renderPanel(); };
+      body.appendChild(clr);
+    }
 
     if (activeMask >= 0) {
       const go = document.createElement('button');
@@ -986,6 +1147,7 @@ $('lutFile').onchange = async (e) => {
 curveBind();
 gradeBind();
 mixBind();
+brushBind();
 aiCfgBind();
 $('mHandle').onclick = () => closeSheet();
 function syncBarH() {

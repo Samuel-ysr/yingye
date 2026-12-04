@@ -148,6 +148,14 @@ function maskWeight(mask, x, y, w, h) {
     const feather = Number(g.feather ?? 0.4);
     return Math.min(1, Math.max(0, (1 - d) / Math.max(feather, 0.02)));
   }
+  if (mask.type === 'brush') {
+    const alpha = mask.alpha || buildBrushAlpha(mask);
+    if (!alpha) return 0;
+    const rows = alpha.length, cols = alpha[0].length;
+    const px = Math.min(cols - 1, Math.max(0, Math.floor((x / w) * cols)));
+    const py = Math.min(rows - 1, Math.max(0, Math.floor((y / h) * rows)));
+    return alpha[py][px] / 255;
+  }
   if (mask.type === 'brush' && mask.alpha) {
     const ax = Math.min(mask.alpha.length, 512) - 1;
     const bx = Math.min(mask.alpha[0] ? mask.alpha[0].length : 512, 512) - 1;
@@ -155,6 +163,56 @@ function maskWeight(mask, x, y, w, h) {
     return (mask.alpha[py] && mask.alpha[py][px]) ? mask.alpha[py][px] / 255 : 0;
   }
   return 1;
+}
+
+
+/* ---------- 画笔蒙版 ---------- */
+export function buildBrushAlpha(mask, cols, rows) {
+  const pts = (mask.brush && mask.brush.points) || [];
+  if (!pts.length) return null;
+  const W = cols || 160;
+  const H = rows || 160;
+  const grid = new Float32Array(W * H);
+
+  const radius = Math.max(0.004, Number(mask.brush.size || 0.05));
+  const erase = !!mask.brush.erase;
+
+  const stamp = (nx, ny) => {
+    const r = radius * Math.max(W, H);
+    const cx = nx * W, cy = ny * H;
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(W - 1, Math.ceil(cx + r));
+    const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(H - 1, Math.ceil(cy + r));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const d = Math.hypot(x - cx, y - cy) / r;
+        if (d > 1) continue;
+        const v = (1 - d * d) * (1 - d * d);
+        const i = y * W + x;
+        grid[i] = erase ? Math.max(0, grid[i] - v) : Math.min(1, grid[i] + v);
+      }
+    }
+  };
+
+  for (let i = 0; i < pts.length; i++) {
+    const [nx, ny] = pts[i];
+    if (i > 0) {
+      const [px, py] = pts[i - 1];
+      const steps = Math.max(1, Math.ceil(Math.hypot(nx - px, ny - py) * 220));
+      for (let k = 1; k <= steps; k++) {
+        stamp(px + (nx - px) * k / steps, py + (ny - py) * k / steps);
+      }
+    } else {
+      stamp(nx, ny);
+    }
+  }
+
+  const out = [];
+  for (let y = 0; y < H; y++) {
+    const row = new Uint8Array(W);
+    for (let x = 0; x < W; x++) row[x] = Math.round(grid[y * W + x] * 255);
+    out.push(row);
+  }
+  return out;
 }
 
 /* ---------- 主处理 ---------- */
