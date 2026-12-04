@@ -11,12 +11,14 @@ targets:
     platform: iOS
     sources:
       - path: Yingye
+      - path: Yingye/www
+        type: folder
     info:
       path: Yingye/Info.plist
       properties:
         CFBundleDisplayName: 影野
-        CFBundleShortVersionString: "1.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.2.0"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         UIRequiredDeviceCapabilities: [arm64]
         UISupportedInterfaceOrientations:
@@ -25,6 +27,7 @@ targets:
           NSAllowsArbitraryLoads: true
         NSCameraUsageDescription: 拍摄照片用于调色
         NSPhotoLibraryUsageDescription: 选择照片进行调色
+        NSPhotoLibraryAddUsageDescription: 保存处理后的照片
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.samuel.yingye

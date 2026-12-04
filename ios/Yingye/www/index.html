@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>影野</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0e0e0f; color: #e8e8ea;
+       font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+       overflow: hidden; }
+  body { display: flex; flex-direction: column; }
+
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+           padding-top: calc(10px + env(safe-area-inset-top));
+           background: rgba(16,16,18,.92); border-bottom: 1px solid rgba(255,255,255,.07); }
+  header .title { flex: 1; font-size: 13px; color: #c9c9cf; text-align: center;
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .btn { padding: 7px 13px; border-radius: 999px; border: 1px solid #3a3a42;
+         background: #232329; color: #dcdce2; font-size: 12px; }
+  .btn.primary { background: #3b7dd8; border-color: #3b7dd8; color: #fff; font-weight: 600; }
+
+  #stage { flex: 1; display: flex; align-items: center; justify-content: center;
+           overflow: hidden; background: #000; position: relative; }
+  #canvas { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #empty { position: absolute; inset: 0; display: flex; flex-direction: column;
+           align-items: center; justify-content: center; gap: 12px; color: #7b7b85; font-size: 14px; }
+
+  #sheet { display: none; flex-direction: column; height: 40vh;
+           background: rgba(22,22,25,.94); backdrop-filter: blur(18px);
+           border-top: 1px solid rgba(255,255,255,.08);
+           border-radius: 14px 14px 0 0; }
+  #sheet.show { display: flex; }
+  #subbar { display: flex; gap: 4px; padding: 8px 12px 6px; overflow-x: auto; }
+  #subbar::-webkit-scrollbar { display: none; }
+  .sub { flex: 0 0 auto; padding: 7px 13px; border-radius: 8px; border: 0;
+         background: none; color: #94949c; font-size: 12px; }
+  .sub.on { background: #2e2e36; color: #fff; font-weight: 600; }
+  #panel { flex: 1; overflow-y: auto; padding: 4px 14px 18px; }
+
+  .row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .row label { width: 66px; font-size: 12px; color: #9a9aa2; flex: 0 0 auto; }
+  .row input[type=range] { flex: 1; accent-color: #ffd54a; height: 26px; }
+  .row .val { width: 46px; text-align: right; font-size: 11px; color: #cfcfd6;
+              font-variant-numeric: tabular-nums; }
+
+  #bar { display: flex; border-top: 1px solid rgba(255,255,255,.07);
+         background: rgba(14,14,16,.96); padding-bottom: env(safe-area-inset-bottom); }
+  #bar button { flex: 1; display: flex; flex-direction: column; align-items: center;
+                gap: 2px; padding: 8px 0; border: 0; background: none;
+                color: #8a8a92; font-size: 10px; }
+  #bar button .ic { font-size: 17px; }
+  #bar button.on { color: #ffd54a; }
+
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; }
+  .preset { flex: 1 1 30%; padding: 12px 6px; border-radius: 10px; text-align: center;
+            background: #26262e; border: 1px solid #35353d; color: #d0d0d8; font-size: 12px; }
+  .preset:active { background: #32323c; }
+
+  .hint { font-size: 11px; color: #6f6f78; margin: 6px 0; }
+</style>
+</head>
+<body>
+  <header>
+    <button class="btn" id="pick">打开照片</button>
+    <span class="title" id="name">影野</span>
+    <button class="btn primary" id="save" disabled>导出</button>
+  </header>
+
+  <div id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="empty">点左上角「打开照片」开始<br><span style="font-size:12px">全部在本机处理，不联网</span></div>
+  </div>
+
+  <div id="sheet">
+    <div id="subbar"></div>
+    <div id="panel"></div>
+  </div>
+
+  <div id="bar">
+    <button data-cat="preset"><span class="ic">◐</span>预设</button>
+    <button data-cat="edit"><span class="ic">☰</span>编辑</button>
+    <button data-cat="export"><span class="ic">⇪</span>导出</button>
+  </div>
+
+  <input type="file" id="file" accept="image/*" style="display:none">
+
+<script type="module">
+import { processImage } from './engine.js';
+
+const P = {
+  exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
+  temp: 0, tint: 0, vibrance: 0, saturation: 0,
+  clarity: 0, dehaze: 0, vignette: 0, grain: 0, sharpness: 0, denoise: 0,
+  curves: { rgb: [[0,0],[1,1]], r: [[0,0],[1,1]], g: [[0,0],[1,1]], b: [[0,0],[1,1]] },
+};
+for (const c of ['red','orange','yellow','green','aqua','blue','purple','magenta']) {
+  P[c+'_hue'] = 0; P[c+'_sat'] = 0; P[c+'_lum'] = 0;
+}
+
+const GROUPS = {
+  light: [['exposure','曝光',-1,1,0.05,2],['contrast','对比',-100,100,1,0],
+          ['highlights','高光',-100,100,1,0],['shadows','阴影',-100,100,1,0],
+          ['whites','白色',-100,100,1,0],['blacks','黑色',-100,100,1,0]],
+  color: [['temp','色温',-100,100,1,0],['tint','色调',-100,100,1,0],
+          ['vibrance','自然饱和',-100,100,1,0],['saturation','饱和',-100,100,1,0]],
+  effect: [['clarity','清晰度',-100,100,1,0],['dehaze','去雾',-100,100,1,0],
+           ['vignette','暗角',-100,100,1,0],['grain','颗粒',0,100,1,0]],
+  detail: [['sharpness','锐化',0,100,1,0],['denoise','降噪',0,100,1,0]],
+};
+
+const PRESETS = {
+  '日系清新': { exposure: .12, contrast: -6, highlights: -8, shadows: 14, temp: -6, vibrance: 10, clarity: -4 },
+  '黄昏暖调': { exposure: .08, temp: 26, tint: 4, highlights: -10, shadows: 10, vibrance: 14 },
+  '电影感':   { exposure: -.05, contrast: 14, highlights: -16, shadows: 8, saturation: -6,
+               grade_shadow_hue: 220, grade_shadow_sat: 22, grade_high_hue: 40, grade_high_sat: 18, vignette: 18 },
+  '胶片':     { contrast: -4, saturation: -8, grain: 22, vignette: 14, temp: 8 },
+  '天空更蓝': { blue_sat: 28, blue_lum: -8, aqua_sat: 12 },
+  '去灰通透': { dehaze: 22, contrast: 12, clarity: 10 },
+  '黑白':     { saturation: -100, contrast: 10 },
+};
+
+let imgCanvas = null;
+let srcData = null;
+let previewW = 0, previewH = 0;
+let cat = null, sub = 'light';
+
+const $ = id => document.getElementById(id);
+
+$('pick').onclick = () => $('file').click();
+$('file').onchange = (e) => loadFile(e.target.files[0]);
+
+async function loadFile(file) {
+  if (!file) return;
+  const bmp = await createImageBitmap(file);
+  imgCanvas = document.createElement('canvas');
+  const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
+  previewW = Math.round(bmp.width * scale);
+  previewH = Math.round(bmp.height * scale);
+  imgCanvas.width = previewW;
+  imgCanvas.height = previewH;
+  const ctx = imgCanvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0, previewW, previewH);
+  srcData = ctx.getImageData(0, 0, previewW, previewH);
+  $('empty').style.display = 'none';
+  $('name').textContent = file.name;
+  $('save').disabled = false;
+  render();
+}
+
+function render() {
+  if (!srcData) return;
+  const t0 = performance.now();
+  const out = processImage(srcData.data, previewW, previewH, P);
+  const cv = $('canvas');
+  cv.width = previewW;
+  cv.height = previewH;
+  const ctx = cv.getContext('2d');
+  const id = new ImageData(out, previewW, previewH);
+  ctx.putImageData(id, 0, 0);
+  window.__lastMs = performance.now() - t0;
+}
+
+let queue = null;
+function schedule() {
+  if (queue) cancelAnimationFrame(queue);
+  queue = requestAnimationFrame(() => { queue = null; render(); });
+}
+
+/* ---------- 底部标签 ---------- */
+document.querySelectorAll('#bar button').forEach(b => {
+  b.onclick = () => openCat(b.dataset.cat, b);
+});
+
+function openCat(c, btn) {
+  if (cat === c) { closeSheet(); return; }
+  cat = c;
+  document.querySelectorAll('#bar button').forEach(x => x.classList.toggle('on', x === btn));
+  $('sheet').classList.add('show');
+  renderPanel();
+}
+
+function closeSheet() {
+  cat = null;
+  $('sheet').classList.remove('show');
+  document.querySelectorAll('#bar button').forEach(x => x.classList.remove('on'));
+}
+
+function renderPanel() {
+  const subbar = $('subbar');
+  const panel = $('panel');
+  subbar.innerHTML = ''; panel.innerHTML = '';
+
+  if (cat === 'preset') {
+    const wrap = document.createElement('div');
+    wrap.className = 'presets';
+    Object.keys(PRESETS).forEach(n => {
+      const d = document.createElement('div');
+      d.className = 'preset';
+      d.textContent = n;
+      d.onclick = () => { applyPreset(n); render(); };
+      wrap.appendChild(d);
+    });
+    panel.appendChild(wrap);
+    panel.appendChild(Object.assign(document.createElement('div'),
+      { className: 'hint', textContent: '预设只改常用参数，之后还能继续调' }));
+    return;
+  }
+
+  if (cat === 'export') {
+    const fmt = document.createElement('div');
+    fmt.className = 'presets';
+    [['png','PNG 无损'],['jpeg','JPEG']].forEach(([v,n]) => {
+      const d = document.createElement('div');
+      d.className = 'preset';
+      d.textContent = n;
+      d.onclick = () => doExport(v);
+      fmt.appendChild(d);
+    });
+    panel.appendChild(fmt);
+    panel.appendChild(Object.assign(document.createElement('div'),
+      { className: 'hint', textContent: '导出按原图尺寸重新计算，可能需要几秒' }));
+    return;
+  }
+
+  // 编辑
+  const subs = [['light','亮度'],['color','颜色'],['effect','效果'],['detail','细节']];
+  subs.forEach(([k,n]) => {
+    const b = document.createElement('button');
+    b.className = 'sub' + (sub === k ? ' on' : '');
+    b.textContent = n;
+    b.onclick = () => { sub = k; renderPanel(); };
+    subbar.appendChild(b);
+  });
+
+  (GROUPS[sub] || []).forEach(([key,label,min,max,step,dec]) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.innerHTML = `<label>${label}</label>
+      <input type="range" min="${min}" max="${max}" step="${step}" value="${P[key]}">
+      <span class="val">${fmt(P[key], dec)}</span>`;
+    const inp = row.querySelector('input');
+    const val = row.querySelector('.val');
+    inp.oninput = () => { P[key] = Number(inp.value); val.textContent = fmt(P[key], dec); schedule(); };
+    panel.appendChild(row);
+  });
+}
+
+function fmt(v, d) { return (Number(v) >= 0 ? '+' : '') + Number(v).toFixed(d); }
+
+function applyPreset(name) {
+  const p = PRESETS[name];
+  Object.keys(p).forEach(k => { P[k] = p[k]; });
+  if (cat === 'edit') renderPanel();
+}
+
+/* ---------- 导出 ---------- */
+$('save').onclick = () => openCat('export', document.querySelector('[data-cat="export"]'));
+
+async function doExport(kind) {
+  if (!srcData) return;
+  const file = $('file').files[0];
+  const bmp = await createImageBitmap(file);
+  const w = bmp.width, h = bmp.height;
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0);
+  const data = ctx.getImageData(0, 0, w, h);
+  const out = processImage(data.data, w, h, P);
+  ctx.putImageData(new ImageData(out, w, h), 0, 0);
+  cv.toBlob((blob) => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'yingye.' + (kind === 'png' ? 'png' : 'jpg');
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }, kind === 'png' ? 'image/png' : 'image/jpeg', 0.95);
+}
+
+window.__yingye = { P, render, processImage, get state() { return { previewW, previewH, lastMs: window.__lastMs }; } };
+</script>
+</body>
+</html>

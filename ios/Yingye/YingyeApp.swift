@@ -12,14 +12,18 @@ struct YingyeApp: App {
 
 struct WebView: UIViewRepresentable {
     let url: URL
+    let readAccess: URL?
 
     func makeUIView(context: Context) -> WKWebView {
         let cfg = WKWebViewConfiguration()
         cfg.allowsInlineMediaPlayback = true
         let wv = WKWebView(frame: .zero, configuration: cfg)
-        wv.allowsBackForwardNavigationGestures = true
         wv.scrollView.bounces = false
-        wv.load(URLRequest(url: url))
+        if let access = readAccess {
+            wv.loadFileURL(url, allowingReadAccessTo: access)
+        } else {
+            wv.load(URLRequest(url: url))
+        }
         return wv
     }
 
@@ -27,67 +31,63 @@ struct WebView: UIViewRepresentable {
 }
 
 struct ContentView: View {
-    @AppStorage("server") private var address: String = "http://100.107.0.120:8900"
-    @State private var loaded: URL?
-    @State private var editing: Bool = false
+    @AppStorage("server") private var server: String = "http://100.107.0.120:8900"
+    @AppStorage("useLocal") private var useLocal: Bool = true
+    @State private var reloadKey = UUID()
+    @State private var showServer = false
+
+    private var localURL: URL? {
+        Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www")
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if editing {
-                HStack(spacing: 8) {
-                    TextField("电脑地址，如 http://100.x.x.x:8900", text: $address)
-                        .textFieldStyle(.roundedBorder)
-                        .keyboardType(.URL)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(false)
-                    Button("打开") {
-                        open()
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .padding(10)
+        ZStack(alignment: .topTrailing) {
+            if useLocal, let url = localURL {
+                WebView(url: url, readAccess: url.deletingLastPathComponent())
+                    .id(reloadKey)
+                    .ignoresSafeArea(.keyboard)
+            } else if let url = URL(string: normalize(server)) {
+                WebView(url: url, readAccess: nil)
+                    .id(reloadKey)
+                    .ignoresSafeArea(.keyboard)
+            } else {
+                Text("地址无效").foregroundStyle(.white)
             }
 
-            ZStack(alignment: .topTrailing) {
-                if let u = loaded {
-                    WebView(url: u)
-                        .ignoresSafeArea(.keyboard)
-                } else {
-                    VStack(spacing: 14) {
-                        Text("影野")
-                            .font(.largeTitle.bold())
-                        Text("先在电脑上运行影野，然后填地址")
-                            .foregroundStyle(.secondary)
-                        if !address.isEmpty {
-                            Button("连接 \(address)") { open() }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
-                    .foregroundStyle(.white)
-                }
-
-                Button {
-                    editing.toggle()
-                } label: {
-                    Image(systemName: "gearshape.fill")
-                        .padding(10)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .padding(12)
+            Button {
+                showServer.toggle()
+            } label: {
+                Image(systemName: "gearshape.fill")
+                    .padding(9)
+                    .background(.ultraThinMaterial, in: Circle())
             }
+            .padding(12)
         }
-        .onAppear {
-            if loaded == nil { open() }
+        .sheet(isPresented: $showServer) {
+            NavigationStack {
+                Form {
+                    Section("运行方式") {
+                        Toggle("本机处理（离线）", isOn: $useLocal)
+                    }
+                    Section("电脑模式地址（可选）") {
+                        TextField("http://100.x.x.x:8900", text: $server)
+                            .keyboardType(.URL)
+                            .autocapitalization(.none)
+                    }
+                }
+                .navigationTitle("影野设置")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { reloadKey = UUID() }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
         }
     }
 
-    private func open() {
-        var s = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !s.hasPrefix("http") { s = "http://" + s }
-        if let u = URL(string: s) {
-            loaded = u
-            editing = false
-        }
+    private func normalize(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.hasPrefix("http") ? t : "http://" + t
     }
 }
