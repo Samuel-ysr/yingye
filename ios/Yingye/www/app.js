@@ -269,6 +269,7 @@ function replayAnim() {
 
 /* ================= 面板 ================= */
 function renderPanel() {
+  setTimeout(syncDots, 0);
   const subbar = $('subBar');
   const body = $('sheetBody');
   subbar.innerHTML = '';
@@ -301,6 +302,7 @@ function renderPanel() {
 
   if (M.cat === 'edit') {
     subbar.classList.add('show');
+    setTimeout(limitRows, 20);
     GROUPS.forEach(([name], i) => {
       const b = document.createElement('button');
       b.className = 'msub' + (i === M.sub ? ' on' : '');
@@ -310,19 +312,19 @@ function renderPanel() {
     });
     if (M.sub === 0) {
       const cb = document.createElement('button');
-      cb.className = 'msub';
+      cb.className = 'msub action';
       cb.textContent = '∿ 曲线';
       cb.onclick = () => curveOpen();
       subbar.appendChild(cb);
     }
     if (M.sub === 1) {
       const gb = document.createElement('button');
-      gb.className = 'msub';
+      gb.className = 'msub action';
       gb.textContent = '分级';
       gb.onclick = () => gradeOpen();
       subbar.appendChild(gb);
       const mb = document.createElement('button');
-      mb.className = 'msub';
+      mb.className = 'msub action';
       mb.textContent = '混色';
       mb.onclick = () => mixOpen();
       subbar.appendChild(mb);
@@ -495,10 +497,24 @@ function sliderRow(key, label, min, max, step, dec, target) {
   inp.oninput = () => {
     obj[key] = Number(inp.value);
     out.textContent = fmt(obj[key], dec);
+    syncDots();
     schedule();
   };
   inp.onchange = () => pushHistory();
   return row;
+}
+
+/* 只露三行，但内容少时不留空 */
+function limitRows() {
+  const body = $('sheetBody');
+  if (!body) return;
+  body.style.maxHeight = '';
+  const rows = body.querySelectorAll('.mrow');
+  if (!rows.length) { body.style.maxHeight = '120px'; return; }
+  const third = rows[Math.min(2, rows.length - 1)];
+  const h = third.offsetTop + third.offsetHeight - 4;
+  const full = body.scrollHeight;
+  body.style.maxHeight = Math.min(h, full) + 'px';
 }
 
 function fmt(v, d) { return (Number(v) >= 0 ? '+' : '') + Number(v).toFixed(d); }
@@ -646,12 +662,61 @@ async function aiAsk(text) {
   }
 }
 
+
+/* ================= 改动标记 ================= */
+const GROUPS_KEYS = {
+  light: ['exposure','contrast','highlights','shadows','whites','blacks'],
+  color: ['temp','tint','vibrance','saturation'],
+  effect: ['clarity','dehaze','vignette','grain','split_teal','split_magenta','split_orange'],
+  detail: ['sharpness','denoise'],
+  portrait: ['face_smooth','face_slim','face_eyes'],
+};
+
+function groupDirty() {
+  const t = targetParams();
+  const out = {};
+  Object.entries(GROUPS_KEYS).forEach(([k, keys]) => {
+    out[k] = keys.some(x => Math.abs(Number(t[x] || 0)) > 0.001);
+  });
+  out.edit = Object.values(out).some(Boolean);
+  out.mask = P.masks.some(mk => Object.values(mk.params || {}).some(v => Math.abs(Number(v)) > 0.001));
+  const AMP = ['exposure','contrast','highlights','shadows','whites','blacks','temp','tint',
+               'vibrance','saturation','clarity','dehaze','vignette','grain','sharpness','denoise',
+               'face_smooth','face_slim','face_eyes',
+               'grade_shadow_sat','grade_mid_sat','grade_high_sat'];
+  out.preset = AMP.some(k => Math.abs(Number(P[k] || 0)) > 0.001);
+  out.grade = ['grade_shadow_sat','grade_mid_sat','grade_high_sat'].some(k => Math.abs(Number(P[k] || 0)) > 0.001);
+  out.mix = ['red','orange','yellow','green','aqua','blue','purple','magenta']
+    .some(c => ['_hue','_sat','_lum'].some(sf => Math.abs(Number(P[c + sf] || 0)) > 0.001));
+  return out;
+}
+
+function syncDots() {
+  const d = groupDirty();
+  document.querySelectorAll('#mBar .mb').forEach(b => {
+    const cat = b.dataset.cat;
+    b.classList.toggle('hasdot', cat === 'mask' ? d.mask : cat === 'preset' ? d.preset : d.edit);
+  });
+  document.querySelectorAll('#mSubBar .msub').forEach(b => {
+    const t = b.textContent.trim();
+    if (t === '亮度') b.classList.toggle('hasdot', d.light);
+    else if (t === '颜色') b.classList.toggle('hasdot', d.color);
+    else if (t === '效果') b.classList.toggle('hasdot', d.effect);
+    else if (t === '细节') b.classList.toggle('hasdot', d.detail);
+    else if (t === '人像') b.classList.toggle('hasdot', d.portrait);
+    else if (t === '∿ 曲线') b.classList.toggle('hasdot', false);
+    else if (t === '分级') b.classList.toggle('hasdot', d.grade);
+    else if (t === '混色') b.classList.toggle('hasdot', d.mix);
+  });
+}
+
 /* ================= 曲线 ================= */
 const MC = { ch: 'rgb', drag: -1 };
 
 function curvePts() { return (P.curves[MC.ch] || [[0,0],[1,1]]).slice().sort((a,b) => a[0]-b[0]); }
 
 function curveOpen() {
+  document.body.classList.add('ov-open');
   $('curveBox').classList.add('show');
   requestAnimationFrame(() => { curveResize(); curveDraw(); });
 }
@@ -738,7 +803,11 @@ function curveBind() {
       curveDraw();
     };
   });
-  $('curveDone').onclick = () => { $('curveBox').classList.remove('show'); schedule(); };
+  $('curveDone').onclick = () => {
+    $('curveBox').classList.remove('show');
+    document.body.classList.remove('ov-open');
+    schedule(); pushHistory();
+  };
 }
 
 /* ================= 分级 ================= */
@@ -748,6 +817,7 @@ const MG_KEY = { shadow: ['grade_shadow_hue','grade_shadow_sat'],
                  high: ['grade_high_hue','grade_high_sat'] };
 
 function gradeOpen() {
+  document.body.classList.add('ov-open');
   $('gradeBox').classList.add('show');
   gradeLoad();
   requestAnimationFrame(() => { gradeResize(); gradeDraw(); });
@@ -821,7 +891,11 @@ function gradeBind() {
   document.querySelectorAll('#gradeZones .zone').forEach(b => {
     b.onclick = () => { MG.zone = b.dataset.zone; gradeLoad(); gradeDraw(); };
   });
-  $('gradeDone').onclick = () => { $('gradeBox').classList.remove('show'); schedule(); pushHistory(); };
+  $('gradeDone').onclick = () => {
+    $('gradeBox').classList.remove('show');
+    document.body.classList.remove('ov-open');
+    schedule(); pushHistory();
+  };
 }
 
 /* ================= 混色（HSL） ================= */
@@ -830,6 +904,7 @@ const MIX = [['red','红','#ff4d4d'],['orange','橙','#ff9a3c'],['yellow','黄',
              ['purple','紫','#9b5cf6'],['magenta','洋红','#ff5ac8']];
 
 function mixOpen() {
+  document.body.classList.add('ov-open');
   $('mixBox').classList.add('show');
   mixRender();
 }
@@ -861,7 +936,11 @@ function mixRender() {
 }
 const MM = { color: 'red' };
 function mixBind() {
-  $('mixDone').onclick = () => { $('mixBox').classList.remove('show'); schedule(); pushHistory(); };
+  $('mixDone').onclick = () => {
+    $('mixBox').classList.remove('show');
+    document.body.classList.remove('ov-open');
+    schedule(); pushHistory();
+  };
 }
 
 /* ================= 导出 ================= */

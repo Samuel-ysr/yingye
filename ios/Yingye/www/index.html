@@ -572,7 +572,34 @@
 
   /* 编辑面板只露三条滑杆 */
   #mSheet.three { max-height: none !important; }
-  #mSheet.three #sheetBody { max-height: 114px; overflow-y: auto; }
+  #mSheet.three #sheetBody { overflow-y: auto; }
+
+  /* 曲线 / 分级 / 混色 入口按钮（金色胶囊，和分类标签区分） */
+  .msub.action {
+    background: rgba(255,213,74,.16);
+    border: 1px solid rgba(255,213,74,.45);
+    color: #ffd54a; font-weight: 600;
+    border-radius: 999px; padding: 6px 14px; margin-left: 6px;
+  }
+
+  /* 改动标记小圆点 */
+  .hasdot { position: relative; }
+  .hasdot::after {
+    content: ''; position: absolute; top: 3px; right: 4px;
+    width: 5px; height: 5px; border-radius: 50%;
+    background: #ffd54a; box-shadow: 0 0 3px rgba(255,213,74,.8);
+  }
+  #mBar .mb { position: relative; }
+  #mBar .mb.hasdot::after { top: 6px; right: calc(50% - 16px); }
+
+  /* 浮层打开时隐藏其它界面 */
+  body.ov-open #mTop,
+  body.ov-open #mBar,
+  body.ov-open #mSheet { display: none !important; }
+
+  /* 浮层内容靠下 */
+  .lvOverlay .oStage { align-items: flex-end; padding-top: 0; padding-bottom: 8vh; }
+  #mixChips { margin-top: auto; }
 </style>
 </head>
 <body>
