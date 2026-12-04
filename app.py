@@ -1994,9 +1994,9 @@ async function requestPreview(){
   previewBusy=true;
   try{
     const res=await fetch('/api/preview',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({key:imageKey,prompt:$('prompt').value,ai:$('aiMode').checked,params:P,curves:activeCurves(),masks:masksPayload(),
+      body:JSON.stringify({key:imageKey,prompt:$('prompt').value,ai:!!($('aiMode') && $('aiMode').checked),params:P,curves:activeCurves(),masks:masksPayload(),
         lut:$('lut').value,lutStrength:Number($('lutStrength').value)/100,
-        region:$('region').value})});
+        region:($('region') ? $('region').value : '')})});
     const d=await res.json();
     if(!d.ok) throw new Error(d.error||'预览失败');
     history.splice(histIdx + 1);
@@ -2241,7 +2241,7 @@ $('save').onclick = async ()=>{
   try{
     const res = await fetch('/api/export', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ key:imageKey, prompt:$('prompt').value, ai:$('aiMode').checked, params:P, curves:activeCurves(),masks:masksPayload(),
+      body: JSON.stringify({ key:imageKey, prompt:$('prompt').value, ai:!!($('aiMode') && $('aiMode').checked), params:P, curves:activeCurves(),masks:masksPayload(),
         lut:$('lut').value, lutStrength:Number($('lutStrength').value)/100,
         region:'all', format:$('fmt').value,
         quality:Number($('quality').value) })
