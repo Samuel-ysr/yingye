@@ -42,9 +42,11 @@ jobs:
       - name: Package unsigned .ipa
         run: |
           cd ios
+          rm -rf Payload yingye-ios-unsigned.ipa
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Yingye.app Payload/
-          zip -qry yingye-ios-unsigned.ipa Payload
+          ditto -c -k --norsrc --keepParent Payload yingye-ios-unsigned.ipa
+          unzip -t yingye-ios-unsigned.ipa | tail -2
           ls -lh yingye-ios-unsigned.ipa
 
       - name: Upload to release
