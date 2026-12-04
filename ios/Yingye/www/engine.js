@@ -82,6 +82,81 @@ function monotoneCurve(points, n) {
   return out;
 }
 
+
+/* ---------- LUT (.cube) ---------- */
+export function parseCube(text) {
+  let size = 0;
+  const table = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('TITLE') || line.startsWith('DOMAIN')) continue;
+    if (line.startsWith('LUT_3D_SIZE')) { size = parseInt(line.split(/\s+/)[1], 10); continue; }
+    if (line.startsWith('LUT_1D_SIZE')) { size = parseInt(line.split(/\s+/)[1], 10); continue; }
+    const parts = line.split(/\s+/);
+    if (parts.length === 3 && !isNaN(parseFloat(parts[0]))) {
+      table.push(parseFloat(parts[0]), parseFloat(parts[1]), parseFloat(parts[2]));
+    }
+  }
+  if (!size || table.length < size * size * size * 3) return null;
+  return { size, table: new Float32Array(table) };
+}
+
+function applyLutPixel(lut, r, g, b) {
+  const n = lut.size, t = lut.table;
+  const R = clamp01(r) * (n - 1), G = clamp01(g) * (n - 1), B = clamp01(b) * (n - 1);
+  const r0 = Math.floor(R), g0 = Math.floor(G), b0 = Math.floor(B);
+  const r1 = Math.min(n - 1, r0 + 1), g1 = Math.min(n - 1, g0 + 1), b1 = Math.min(n - 1, b0 + 1);
+  const fr = R - r0, fg = G - g0, fb = B - b0;
+  const idx = (ri, gi, bi) => ((bi * n + gi) * n + ri) * 3;
+  const mix = (a, bb, f) => a + (bb - a) * f;
+  const sample = (ri, gi, bi) => {
+    const o = idx(ri, gi, bi);
+    return [t[o], t[o + 1], t[o + 2]];
+  };
+  const c000 = sample(r0, g0, b0), c100 = sample(r1, g0, b0);
+  const c010 = sample(r0, g1, b0), c110 = sample(r1, g1, b0);
+  const c001 = sample(r0, g0, b1), c101 = sample(r1, g0, b1);
+  const c011 = sample(r0, g1, b1), c111 = sample(r1, g1, b1);
+  const out = [0, 0, 0];
+  for (let k = 0; k < 3; k++) {
+    const c00 = mix(c000[k], c100[k], fr);
+    const c10 = mix(c010[k], c110[k], fr);
+    const c01 = mix(c001[k], c101[k], fr);
+    const c11 = mix(c011[k], c111[k], fr);
+    const c0 = mix(c00, c10, fg);
+    const c1 = mix(c01, c11, fg);
+    out[k] = mix(c0, c1, fb);
+  }
+  return out;
+}
+
+/* ---------- 蒙版权重 ---------- */
+function maskWeight(mask, x, y, w, h) {
+  const g = mask.geo || {};
+  if (mask.type === 'linear') {
+    const ang = (Number(g.angle || 0) * Math.PI) / 180;
+    const cx = Number(g.x ?? 0.5) * w, cy = Number(g.y ?? 0.5) * h;
+    const dx = x - cx, dy = y - cy;
+    const proj = (dx * Math.cos(ang) + dy * Math.sin(ang)) / Math.max(w, h);
+    const t = proj * 2.2 + 0.5;
+    return Math.min(1, Math.max(0, t));
+  }
+  if (mask.type === 'radial') {
+    const cx = Number(g.x ?? 0.5) * w, cy = Number(g.y ?? 0.5) * h;
+    const rx = Math.max(1, Number(g.rx ?? 0.3) * w), ry = Math.max(1, Number(g.ry ?? 0.3) * h);
+    const d = Math.sqrt(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2);
+    const feather = Number(g.feather ?? 0.4);
+    return Math.min(1, Math.max(0, (1 - d) / Math.max(feather, 0.02)));
+  }
+  if (mask.type === 'brush' && mask.alpha) {
+    const ax = Math.min(mask.alpha.length, 512) - 1;
+    const bx = Math.min(mask.alpha[0] ? mask.alpha[0].length : 512, 512) - 1;
+    const px = Math.round((x / w) * bx), py = Math.round((y / h) * ax);
+    return (mask.alpha[py] && mask.alpha[py][px]) ? mask.alpha[py][px] / 255 : 0;
+  }
+  return 1;
+}
+
 /* ---------- 主处理 ---------- */
 export function processImage(src, w, h, p) {
   const out = new Uint8ClampedArray(src.length);
@@ -292,6 +367,65 @@ export function processImage(src, w, h, p) {
     out[o + 3] = src[o + 3];
   }
 
+  // 11.5) LUT
+  if (p.lut && p.lut.table && p.lut.size) {
+    for (let i = 0; i < n; i++) {
+      const o = i * 4;
+      const c = applyLutPixel(p.lut, out[o] / 255, out[o + 1] / 255, out[o + 2] / 255);
+      out[o] = c[0] * 255; out[o + 1] = c[1] * 255; out[o + 2] = c[2] * 255;
+    }
+  }
+
+  // 11.6) 蒙版：对选区内做额外调整（曝光/对比/饱和/色温）
+  if (Array.isArray(p.masks) && p.masks.length) {
+    for (const mask of p.masks) {
+      const mp = mask.params || {};
+      const mExp = Number(mp.exposure || 0);
+      const mCon = Number(mp.contrast || 0) / 100;
+      const mSat = Number(mp.saturation || 0) / 100;
+      const mTemp = Number(mp.temp || 0) / 100;
+      if (!mExp && !mCon && !mSat && !mTemp) continue;
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const wt = maskWeight(mask, x, y, w, h);
+          if (wt <= 0.002) continue;
+          const o = (y * w + x) * 4;
+          let r = out[o] / 255, g = out[o + 1] / 255, b = out[o + 2] / 255;
+          let nr = r, ng = g, nb = b;
+
+          if (mExp) {
+            const k = Math.pow(2, mExp);
+            nr = Math.pow(Math.max(0, nr) ** 2.2 * k, 1 / 2.2);
+            ng = Math.pow(Math.max(0, ng) ** 2.2 * k, 1 / 2.2);
+            nb = Math.pow(Math.max(0, nb) ** 2.2 * k, 1 / 2.2);
+          }
+          if (mCon) {
+            nr = (nr - 0.5) * (1 + mCon) + 0.5;
+            ng = (ng - 0.5) * (1 + mCon) + 0.5;
+            nb = (nb - 0.5) * (1 + mCon) + 0.5;
+          }
+          if (mTemp) { nr += mTemp * 0.12; nb -= mTemp * 0.12; }
+          if (mSat) {
+            const l = 0.2126 * nr + 0.7152 * ng + 0.0722 * nb;
+            nr = l + (nr - l) * (1 + mSat);
+            ng = l + (ng - l) * (1 + mSat);
+            nb = l + (nb - l) * (1 + mSat);
+          }
+
+          out[o] = (r + (clamp01(nr) - r) * wt) * 255;
+          out[o + 1] = (g + (clamp01(ng) - g) * wt) * 255;
+          out[o + 2] = (b + (clamp01(nb) - b) * wt) * 255;
+        }
+      }
+    }
+  }
+
+  // 11.7) 人像：磨皮 / 瘦脸 / 大眼
+  if (Number(p.face_smooth || 0) > 0.5 || Number(p.face_slim || 0) > 0.5 || Number(p.face_eyes || 0) > 0.5) {
+    portraitPass(out, w, h, p);
+  }
+
   // 12) 清晰度 / 锐化：简单的反锐化掩膜
   if (clarity !== 0 || sharpness !== 0) {
     const amount = clarity * 0.6 + sharpness * 0.8;
@@ -344,4 +478,111 @@ function boxBlur(data, w, h, radius) {
     }
   }
   return tmp;
+}
+
+
+/* ---------- 人像处理 ---------- */
+function skinMask(data, w, h) {
+  const m = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const o = i * 4;
+    const r = data[o], g = data[o + 1], b = data[o + 2];
+    // YCrCb 近似
+    const y = 0.299 * r + 0.587 * g + 0.114 * b;
+    const cr = (r - y) * 0.713 + 128;
+    const cb = (b - y) * 0.564 + 128;
+    if (cr > 132 && cr < 180 && cb > 72 && cb < 132) m[i] = 255;
+  }
+  return m;
+}
+
+function faceBBox(mask, w, h) {
+  let minX = w, minY = h, maxX = 0, maxY = 0, count = 0;
+  for (let y = 0; y < h; y += 2) {
+    for (let x = 0; x < w; x += 2) {
+      if (mask[y * w + x]) {
+        count++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (count < (w * h) / 400) return null;
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+function portraitPass(data, w, h, p) {
+  const smooth = Number(p.face_smooth || 0) / 100;
+  const slim = Number(p.face_slim || 0) / 100;
+  const eyes = Number(p.face_eyes || 0) / 100;
+
+  const mask = skinMask(data, w, h);
+  const box = faceBBox(mask, w, h);
+
+  // 磨皮
+  if (smooth > 0.005) {
+    const blurred = boxBlur(data, w, h, 3);
+    for (let i = 0; i < w * h; i++) {
+      const a = (mask[i] / 255) * smooth * 0.9;
+      if (a <= 0.004) continue;
+      const o = i * 4;
+      data[o] = data[o] * (1 - a) + blurred[o] * a;
+      data[o + 1] = data[o + 1] * (1 - a) + blurred[o + 1] * a;
+      data[o + 2] = data[o + 2] * (1 - a) + blurred[o + 2] * a;
+    }
+  }
+
+  if (!box) return;
+
+  // 瘦脸 / 大眼：几何重采样
+  if (slim > 0.005 || eyes > 0.005) {
+    const src = new Uint8ClampedArray(data);
+    const cx = box.x + box.w / 2;
+    const eyeR = Math.max(6, box.w * 0.13);
+    const eyeK = eyes * 0.26;
+    const eyeC = [[box.x + box.w * 0.32, box.y + box.h * 0.40],
+                  [box.x + box.w * 0.68, box.y + box.h * 0.40]];
+    const slimK = slim * 0.13;
+
+    for (let y = 0; y < h; y++) {
+      const ny = (y - box.y) / Math.max(box.h, 1);
+      const wY = Math.min(1, Math.max(0, (ny - 0.35) / 0.5)) *
+                 Math.min(1, Math.max(0, (1.2 - ny) / 0.35));
+      for (let x = 0; x < w; x++) {
+        let sx = x, sy = y;
+
+        if (slimK > 0 && wY > 0) {
+          const dx = x - cx;
+          sx = cx + dx * (1 - slimK * wY);
+        }
+
+        if (eyeK > 0) {
+          for (const [ex, ey] of eyeC) {
+            const dx = sx - ex, dy = sy - ey;
+            const d = Math.sqrt(dx * dx + dy * dy);
+            if (d < eyeR) {
+              const t = 1 - d / eyeR;
+              const scale = 1 - eyeK * t * t;
+              sx = ex + dx * scale;
+              sy = ey + dy * scale;
+            }
+          }
+        }
+
+        const x0 = Math.max(0, Math.min(w - 2, Math.floor(sx)));
+        const y0 = Math.max(0, Math.min(h - 2, Math.floor(sy)));
+        const fx = sx - x0, fy = sy - y0;
+        const o = (y * w + x) * 4;
+        const i00 = (y0 * w + x0) * 4, i10 = (y0 * w + x0 + 1) * 4;
+        const i01 = ((y0 + 1) * w + x0) * 4, i11 = ((y0 + 1) * w + x0 + 1) * 4;
+        for (let c = 0; c < 3; c++) {
+          const top = src[i00 + c] * (1 - fx) + src[i10 + c] * fx;
+          const bot = src[i01 + c] * (1 - fx) + src[i11 + c] * fx;
+          data[o + c] = top * (1 - fy) + bot * fy;
+        }
+      }
+    }
+  }
 }

@@ -80,19 +80,23 @@
   <div id="bar">
     <button data-cat="preset"><span class="ic">◐</span>预设</button>
     <button data-cat="edit"><span class="ic">☰</span>编辑</button>
+    <button data-cat="mask"><span class="ic">◑</span>蒙版</button>
     <button data-cat="export"><span class="ic">⇪</span>导出</button>
   </div>
 
   <input type="file" id="file" accept="image/*" style="display:none">
+  <input type="file" id="lutFile" accept=".cube,text/plain" style="display:none">
 
 <script type="module">
-import { processImage } from './engine.js';
+import { processImage, parseCube } from './engine.js';
 
 const P = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
   clarity: 0, dehaze: 0, vignette: 0, grain: 0, sharpness: 0, denoise: 0,
   curves: { rgb: [[0,0],[1,1]], r: [[0,0],[1,1]], g: [[0,0],[1,1]], b: [[0,0],[1,1]] },
+  face_smooth: 0, face_slim: 0, face_eyes: 0,
+  masks: [], lut: null,
 };
 for (const c of ['red','orange','yellow','green','aqua','blue','purple','magenta']) {
   P[c+'_hue'] = 0; P[c+'_sat'] = 0; P[c+'_lum'] = 0;
@@ -107,6 +111,8 @@ const GROUPS = {
   effect: [['clarity','清晰度',-100,100,1,0],['dehaze','去雾',-100,100,1,0],
            ['vignette','暗角',-100,100,1,0],['grain','颗粒',0,100,1,0]],
   detail: [['sharpness','锐化',0,100,1,0],['denoise','降噪',0,100,1,0]],
+  portrait: [['face_smooth','磨皮',0,100,1,0],['face_slim','瘦脸',0,100,1,0],
+             ['face_eyes','大眼',0,100,1,0]],
 };
 
 const PRESETS = {
@@ -129,6 +135,14 @@ const $ = id => document.getElementById(id);
 
 $('pick').onclick = () => $('file').click();
 $('file').onchange = (e) => loadFile(e.target.files[0]);
+$('lutFile').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const text = await f.text();
+  const lut = parseCube(text);
+  if (lut) { P.lut = lut; renderPanel(); render(); }
+  else { alert('这个 .cube 文件读不出来'); }
+};
 
 async function loadFile(file) {
   if (!file) return;
@@ -204,6 +218,80 @@ function renderPanel() {
     panel.appendChild(wrap);
     panel.appendChild(Object.assign(document.createElement('div'),
       { className: 'hint', textContent: '预设只改常用参数，之后还能继续调' }));
+
+    const lutRow = document.createElement('div');
+    lutRow.className = 'presets';
+    const lutBtn = document.createElement('div');
+    lutBtn.className = 'preset';
+    lutBtn.textContent = P.lut ? '已加载 LUT · 点此更换' : '导入 LUT (.cube)';
+    lutBtn.onclick = () => $('lutFile').click();
+    lutRow.appendChild(lutBtn);
+    if (P.lut) {
+      const clear = document.createElement('div');
+      clear.className = 'preset';
+      clear.textContent = '移除 LUT';
+      clear.onclick = () => { P.lut = null; renderPanel(); render(); };
+      lutRow.appendChild(clear);
+    }
+    panel.appendChild(lutRow);
+    return;
+  }
+
+  if (cat === 'mask') {
+    const list = document.createElement('div');
+    list.className = 'presets';
+    (P.masks || []).forEach((mk, i) => {
+      const d = document.createElement('div');
+      d.className = 'preset';
+      d.textContent = (mk.type === 'linear' ? '线性' : '径向') + ' ' + (i + 1);
+      d.onclick = () => {
+        P.masks.splice(i, 1);
+        renderPanel(); render();
+      };
+      list.appendChild(d);
+    });
+    panel.appendChild(list);
+
+    const add = document.createElement('div');
+    add.className = 'presets';
+    [['linear','+ 线性渐变'],['radial','+ 径向']].forEach(([t, n]) => {
+      const d = document.createElement('div');
+      d.className = 'preset';
+      d.textContent = n;
+      d.onclick = () => {
+        P.masks = P.masks || [];
+        P.masks.push({
+          type: t,
+          geo: t === 'linear' ? { angle: 0, x: 0.5, y: 0.5 }
+                              : { x: 0.5, y: 0.5, rx: 0.25, ry: 0.25, feather: 0.5 },
+          params: { exposure: 0, contrast: 0, saturation: 0, temp: 0 },
+        });
+        renderPanel();
+      };
+      add.appendChild(d);
+    });
+    panel.appendChild(add);
+
+    const cur = (P.masks || [])[P.masks.length - 1];
+    if (cur) {
+      panel.appendChild(Object.assign(document.createElement('div'),
+        { className: 'hint', textContent: '调整的是最后一个蒙版；点上面的方块可删除' }));
+      [['exposure','曝光',-1,1,0.05,2],['contrast','对比',-100,100,1,0],
+       ['saturation','饱和',-100,100,1,0],['temp','色温',-100,100,1,0]].forEach(([k,label,min,max,step,dec]) => {
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.innerHTML = `<label>${label}</label>
+          <input type="range" min="${min}" max="${max}" step="${step}" value="${cur.params[k] || 0}">
+          <span class="val">${fmt(cur.params[k] || 0, dec)}</span>`;
+        const inp = row.querySelector('input');
+        const val = row.querySelector('.val');
+        inp.oninput = () => { cur.params[k] = Number(inp.value); val.textContent = fmt(cur.params[k], dec); schedule(); };
+        panel.appendChild(row);
+      });
+    } else {
+      panel.appendChild(Object.assign(document.createElement('div'),
+        { className: 'hint', textContent: '还没有蒙版，先加一个' }));
+    }
     return;
   }
 
@@ -224,7 +312,7 @@ function renderPanel() {
   }
 
   // 编辑
-  const subs = [['light','亮度'],['color','颜色'],['effect','效果'],['detail','细节']];
+  const subs = [['light','亮度'],['color','颜色'],['effect','效果'],['detail','细节'],['portrait','人像']];
   subs.forEach(([k,n]) => {
     const b = document.createElement('button');
     b.className = 'sub' + (sub === k ? ' on' : '');
