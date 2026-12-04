@@ -2109,6 +2109,7 @@ function zoomBind(){
 }
 
 function showImage(url, isAfter){
+  if (isAfter) { showingBefore = false; if ($('compare')) { $('compare').classList.remove('on'); $('compare').style.background=''; $('compare').style.borderColor=''; } }
   $('canvasView').innerHTML='<img id="canvasImg" src="'+url+'">';
   const img=$('canvasImg');
   // 换图会把蒙版编辑层冲掉，这里重新挂上；等图片真正布局好再贴一次
@@ -2133,6 +2134,18 @@ function updateHistoryButtonsCore(){
   if (u) u.disabled = histIdx <= 0;
   if (r) r.disabled = histIdx < 0 || histIdx >= history.length - 1;
 }
+
+$('compare').onclick = ()=>{
+  if (!beforeUrl) return;
+  const img = $('canvasImg');
+  if (!img) return;
+  showingBefore = !showingBefore;
+  img.src = showingBefore ? beforeUrl : (afterUrl || beforeUrl);
+  $('compare').classList.toggle('on', showingBefore);
+  $('compare').style.background = showingBefore ? '#2a6cf0' : '';
+  $('compare').style.borderColor = showingBefore ? '#6fa3ff' : '';
+  $('status').textContent = showingBefore ? '原图（再点一下回到效果）' : '';
+};
 
 $('undo').onclick = ()=>{
   if (histIdx <= 0) return;
