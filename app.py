@@ -167,7 +167,8 @@ PAGE = r'''<!doctype html>
     #mTop .mico:disabled { opacity: .3; }
 
     /* 更多菜单 */
-    #mMenu.show { display: block; position: fixed; top: 52px; right: 8px; z-index: 40;
+    #mMenu.show { display: block !important; position: fixed;
+                  top: calc(52px + env(safe-area-inset-top)); right: 10px; z-index: 999;
                   background: #232323; border: 1px solid #3a3a3a; border-radius: 10px;
                   box-shadow: 0 8px 24px rgba(0,0,0,.5); overflow: hidden; }
     .mMenuItem { display: block; width: 100%; padding: 11px 18px; border: 0; background: none;
@@ -2337,7 +2338,7 @@ function mInit(){
   if (!M.isMobile) return;
 
   $('mPick').onclick = () => { mMenuHide(); $('file').click(); };
-  $('mCompare').onclick = () => { mMenuHide(); $('compare').click(); };
+  $('mExportCfg').onclick = () => { mMenuHide(); mOpen('export', null); };
   $('mReset').onclick = () => { mMenuHide(); $('reset') && $('reset').click(); };
   $('mUndo').onclick = () => $('undo').click();
   $('mRedo').onclick = () => $('redo').click();
@@ -2444,7 +2445,7 @@ function mReplay(){
 function mOpen(cat, btn){
   if (M.cat === cat) { mClose(); return; }
   M.cat = cat;
-  document.querySelectorAll('#mBar .mb').forEach(b => b.classList.toggle('on', b === btn));
+  document.querySelectorAll('#mBar .mb').forEach(b => b.classList.toggle('on', !!btn && b === btn));
   $('mSheet').classList.add('show');
   document.body.classList.add('mobile-sheet-open');
   mReplay();
@@ -2546,6 +2547,59 @@ function mRender(){
       sub.appendChild(cb);
     }
     (M_SUB_SLIDERS[M.sub] || []).forEach(([k, l, a, b2, st, d]) => box.appendChild(mRow(k, l, a, b2, st, d)));
+    return;
+  }
+
+  if (M.cat === 'export') {
+    const h = document.createElement('div');
+    h.className = 'mh';
+    h.textContent = '导出格式';
+    box.appendChild(h);
+
+    const grid = document.createElement('div');
+    grid.className = 'mgrid';
+    [['png', 'PNG 无损'], ['tiff16', 'TIFF 16位'], ['jpeg', 'JPEG'],
+     ['webp', 'WebP 无损'], ['webp_lossy', 'WebP 有损']].forEach(([v, n]) => {
+      const b = document.createElement('button');
+      b.className = 'mbtn2' + ($('fmt').value === v ? ' primary' : '');
+      b.textContent = n;
+      b.onclick = () => {
+        $('fmt').value = v;
+        $('fmt').dispatchEvent(new Event('change'));
+        mRender();
+      };
+      grid.appendChild(b);
+    });
+    box.appendChild(grid);
+
+    if ($('fmt').value === 'jpeg' || $('fmt').value === 'webp_lossy') {
+      const q = document.createElement('div');
+      q.className = 'mrow';
+      q.innerHTML = '<label>质量</label>' +
+        '<input type="range" min="60" max="100" step="1" value="' + ($('quality').value || 95) + '">' +
+        '<span class="val">' + ($('quality').value || 95) + '</span>';
+      const inp = q.querySelector('input');
+      const out = q.querySelector('.val');
+      inp.oninput = () => {
+        $('quality').value = inp.value;
+        $('quality').dispatchEvent(new Event('input'));
+        out.textContent = inp.value;
+      };
+      box.appendChild(q);
+    }
+
+    const go = document.createElement('button');
+    go.className = 'mbtn2 primary';
+    go.style.width = '100%';
+    go.style.marginTop = '6px';
+    go.textContent = '导出这张照片';
+    go.onclick = () => { $('save').click(); };
+    box.appendChild(go);
+
+    const tip = document.createElement('div');
+    tip.className = 'mh';
+    tip.textContent = 'PNG / TIFF 无损，适合存档；JPEG / WebP 有损，体积更小';
+    box.appendChild(tip);
     return;
   }
 
@@ -3393,7 +3447,7 @@ if (document.readyState === 'loading') {
 </div>
 
 <div id="mMenu">
-  <button class="mMenuItem" id="mCompare">对比原图</button>
+  <button class="mMenuItem" id="mExportCfg">导出设置</button>
   <button class="mMenuItem" id="mReset">重置全部参数</button>
 </div>
 
