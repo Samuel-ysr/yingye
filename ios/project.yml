@@ -2,7 +2,7 @@ name: Yingye
 options:
   bundleIdPrefix: com.samuel
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.0"
   createIntermediateGroups: true
 
 targets:
