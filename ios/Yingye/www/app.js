@@ -217,6 +217,11 @@ $('more').onclick = (e) => {
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#menu') && !e.target.closest('#more')) $('menu').classList.remove('show');
 });
+$('exportCfg').onclick = () => {
+  $('menu').classList.remove('show');
+  openCat('export', null);
+};
+
 $('reset').onclick = () => {
   Object.keys(P).forEach(k => {
     if (typeof P[k] === 'number') P[k] = (k.startsWith('grade_') && k.endsWith('_hue')) ? P[k] : 0;
@@ -235,7 +240,8 @@ document.querySelectorAll('#mBar .mb').forEach(b => {
 function openCat(cat, btn) {
   if (M.cat === cat) { closeSheet(); return; }
   M.cat = cat;
-  document.querySelectorAll('#mBar .mb').forEach(x => x.classList.toggle('on', x === btn));
+  document.querySelectorAll('#mBar .mb').forEach(x => x.classList.toggle('on', !!btn && x === btn));
+  $('mSheet').classList.toggle('tall', cat === 'ai' || cat === 'export');
   $('mSheet').classList.add('show');
   document.body.classList.add('mobile-sheet-open');
   replayAnim();
@@ -398,6 +404,42 @@ function renderPanel() {
     tip.textContent = activeMask >= 0
       ? '当前蒙版：编辑里的滑杆只作用于这块选区'
       : '当前是整张图片，编辑里的滑杆调全图';
+    body.appendChild(tip);
+    return;
+  }
+
+  if (M.cat === 'export') {
+    const grid = document.createElement('div');
+    grid.className = 'mgrid';
+    [['png','PNG 无损'],['jpeg','JPEG 高清']].forEach(([v,n]) => {
+      const b = document.createElement('button');
+      b.className = 'mbtn2' + (EXPORT.kind === v ? ' primary' : '');
+      b.textContent = n;
+      b.onclick = () => { EXPORT.kind = v; renderPanel(); };
+      grid.appendChild(b);
+    });
+    body.appendChild(grid);
+
+    const q = document.createElement('div');
+    q.className = 'mrow';
+    q.innerHTML = '<label>质量</label>' +
+      '<input type="range" min="70" max="100" step="1" value="' + EXPORT.quality + '">' +
+      '<span class="val">' + EXPORT.quality + '</span>';
+    const inp = q.querySelector('input');
+    const out = q.querySelector('.val');
+    inp.oninput = () => { EXPORT.quality = Number(inp.value); out.textContent = inp.value; };
+    body.appendChild(q);
+
+    const go = document.createElement('button');
+    go.className = 'mbtn2';
+    go.style.cssText = 'width:100%;background:#ffd54a;border-color:#ffd54a;color:#111;font-weight:600';
+    go.textContent = '导出这张照片';
+    go.onclick = () => doExport(EXPORT.kind);
+    body.appendChild(go);
+
+    const tip = document.createElement('div');
+    tip.className = 'mh';
+    tip.textContent = '按原图尺寸重新计算，大图可能要几秒';
     body.appendChild(tip);
     return;
   }
@@ -822,6 +864,8 @@ function mixBind() {
 }
 
 /* ================= 导出 ================= */
+const EXPORT = { kind: 'jpeg', quality: 95 };
+
 async function doExport(kind) {
   if (!fileBlob) return;
 
@@ -846,7 +890,7 @@ async function doExport(kind) {
     a.download = (fileName || 'yingye').replace(/\.[^.]+$/, '') + (kind === 'png' ? '.png' : '.jpg');
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  }, kind === 'png' ? 'image/png' : 'image/jpeg', 0.95);
+  }, kind === 'png' ? 'image/png' : 'image/jpeg', EXPORT.quality / 100);
 }
 
 /* ================= LUT ================= */
@@ -871,5 +915,6 @@ renderPanel();
 if (location.hash) {
   const cat = location.hash.slice(1);
   const btn = document.querySelector('#mBar .mb[data-cat="' + cat + '"]');
-  if (btn) openCat(cat, btn);
+  if (cat === 'export') openCat('export', null);
+  else if (btn) openCat(cat, btn);
 }
