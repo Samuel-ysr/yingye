@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 struct YingyeApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView().ignoresSafeArea()
         }
     }
 }
@@ -26,15 +26,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             let payload = body["data"] as? [String: Any] ?? [:]
             let b64 = payload["b64"] as? String ?? ""
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = Self.handleDecode(b64: b64)
-                self.reply(id: id, dict: result)
+                self.reply(id: id, dict: Self.handleDecode(b64: b64))
             }
         case "face":
             let payload = body["data"] as? [String: Any] ?? [:]
             let b64 = payload["b64"] as? String ?? ""
             DispatchQueue.global(qos: .userInitiated).async {
-                let result = Self.handleFace(b64: b64)
-                self.reply(id: id, dict: result)
+                self.reply(id: id, dict: Self.handleFace(b64: b64))
             }
         default:
             break
@@ -43,17 +41,13 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 
     private func reply(id: String, dict: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
-              var json = String(data: data, encoding: .utf8) else { return }
-        json = json.replacingOccurrences(of: "\\", with: "\\\\")
-                    .replacingOccurrences(of: "'", with: "\\'")
-                    .replacingOccurrences(of: "\n", with: "\\n")
+              let json = String(data: data, encoding: .utf8) else { return }
         let js = "window.__nativeResult && window.__nativeResult('\(id)', \(json));"
         DispatchQueue.main.async {
             self.webView?.evaluateJavaScript(js)
         }
     }
 
-    // MARK: - 解码（支持 HEIC / RAW）
     static func handleDecode(b64: String) -> [String: Any] {
         guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else {
             return ["ok": false, "error": "数据无效"]
@@ -64,38 +58,29 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             image = UIImage(cgImage: cg)
         }
         if image == nil { image = UIImage(data: data) }
-        guard var img = image else { return ["ok": false, "error": "无法解码这个格式"] }
-
-        img = downscale(img, maxSide: 2400)
+        guard let img0 = image else { return ["ok": false, "error": "无法解码这个格式"] }
+        let img = downscale(img0, maxSide: 2400)
         guard let jpeg = img.jpegData(compressionQuality: 0.92) else {
             return ["ok": false, "error": "编码失败"]
         }
         return ["ok": true, "dataUrl": "data:image/jpeg;base64," + jpeg.base64EncodedString()]
     }
 
-    // MARK: - 人脸关键点（Vision）
     static func handleFace(b64: String) -> [String: Any] {
         let raw = b64.contains(",") ? String(b64.split(separator: ",").last ?? "") : b64
         guard let data = Data(base64Encoded: raw, options: .ignoreUnknownCharacters),
               let img = UIImage(data: data),
-              let cg = img.cgImage else {
-            return ["ok": false]
-        }
+              let cg = img.cgImage else { return ["ok": false] }
 
         let request = VNDetectFaceLandmarksRequest()
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            return ["ok": false]
-        }
+        do { try handler.perform([request]) } catch { return ["ok": false] }
         guard let faces = request.results, !faces.isEmpty else { return ["ok": false] }
 
         let face = faces.max(by: { $0.boundingBox.width * $0.boundingBox.height <
                                    $1.boundingBox.width * $1.boundingBox.height })!
         let bb = face.boundingBox
-        // Vision 原点在左下，转成左上
-        let box = [
+        let box: [String: Double] = [
             "x": Double(bb.minX),
             "y": Double(1 - bb.maxY),
             "w": Double(bb.width),
@@ -113,10 +98,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             return [sx / Double(r.pointCount), 1 - sy / Double(r.pointCount)]
         }
 
-        let left = eyeCenter(face.landmarks?.leftEye)
-        let right = eyeCenter(face.landmarks?.rightEye)
         var dict: [String: Any] = ["ok": true, "box": box]
-        if let l = left, let r = right { dict["eyes"] = [l, r] }
+        if let l = eyeCenter(face.landmarks?.leftEye), let r = eyeCenter(face.landmarks?.rightEye) {
+            dict["eyes"] = [l, r]
+        }
         return dict
     }
 
@@ -139,7 +124,8 @@ struct ContentView: View {
 
     var body: some View {
         WebContainer(bridge: bridge)
-            .ignoresSafeArea(.keyboard)
+            .background(Color.black)
+            .ignoresSafeArea(.all)
     }
 }
 
@@ -152,7 +138,12 @@ struct WebContainer: UIViewRepresentable {
         cfg.userContentController.add(bridge, name: "yingye")
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.isOpaque = false
+        wv.backgroundColor = .black
+        wv.scrollView.backgroundColor = .black
         wv.scrollView.bounces = false
+        wv.scrollView.contentInsetAdjustmentBehavior = .never
+        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         bridge.webView = wv
 
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
