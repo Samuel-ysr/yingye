@@ -553,12 +553,12 @@
   #aiCfg .seg button.on { background: #2b2b33; color: #fff; font-weight: 600; }
   #aiCfg .hint { font-size: 11px; color: #6b6b76; margin-top: 8px; }
 
-  /* 面板高度统一，内容滚动，末行不被切 */
-  #mSheet { height: 26vh !important; max-height: 26vh; }
-  #mSheet.tall { height: 30vh !important; max-height: 30vh; }
-  #sheetBody { padding-bottom: 52px; }
-  #mSheet .handle { margin-bottom: 4px; }
-  #mSubBar { padding-bottom: 6px; }
+
+  /* 面板高度随内容自适应 */
+  #mSheet, #mSheet.tall { height: auto !important; max-height: 48vh; }
+  #sheetBody { max-height: calc(48vh - 96px); overflow-y: auto;
+               -webkit-overflow-scrolling: touch; padding-bottom: 8px; }
+  #mSheet .handle { margin-bottom: 2px; }
 </style>
 </head>
 <body>
