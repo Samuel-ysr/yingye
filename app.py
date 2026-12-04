@@ -33,6 +33,51 @@ CACHE_ORDER = []
 OUT = os.path.join(BASE, "out")
 os.makedirs(OUT, exist_ok=True)
 
+
+META = {}
+
+
+def _remember_meta(key, raw):
+    """保存原图里能复用的元数据（EXIF / ICC）。"""
+    try:
+        from PIL import Image
+        import io as _io
+        im = Image.open(_io.BytesIO(raw))
+        meta = {}
+        exif = im.info.get("exif")
+        if exif:
+            meta["exif"] = exif
+        icc = im.info.get("icc_profile")
+        if icc:
+            meta["icc_profile"] = icc
+        if meta:
+            META[key] = meta
+    except Exception:
+        pass
+
+
+def _attach_metadata(jpeg_bytes, key):
+    """把原图 EXIF（拍摄时间/机型/GPS 等）与 ICC 写进导出的 JPEG。"""
+    meta = META.get(key)
+    if not meta:
+        return jpeg_bytes
+    try:
+        from PIL import Image
+        import io as _io
+        im = Image.open(_io.BytesIO(jpeg_bytes))
+        kwargs = {}
+        if meta.get("exif"):
+            kwargs["exif"] = meta["exif"]
+        if meta.get("icc_profile"):
+            kwargs["icc_profile"] = meta["icc_profile"]
+        if not kwargs:
+            return jpeg_bytes
+        buf = _io.BytesIO()
+        im.save(buf, format="JPEG", quality="keep", **kwargs)
+        return buf.getvalue()
+    except Exception:
+        return jpeg_bytes
+
 PAGE = r'''<!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
@@ -3729,6 +3774,7 @@ class Handler(BaseHTTPRequestHandler):
             img = load_image(raw, payload.get("name", ""))
             key = hashlib.sha1(raw).hexdigest()[:16]
             CACHE[key] = img
+            _remember_meta(key, raw)
             CACHE_ORDER.append(key)
             while len(CACHE_ORDER) > 3:
                 CACHE.pop(CACHE_ORDER.pop(0), None)
@@ -4038,6 +4084,7 @@ class Handler(BaseHTTPRequestHandler):
                                int(cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444)]
                 ok, buf = cv2.imencode(".jpg", out, params)
                 data = buf.tobytes()
+                data = _attach_metadata(data, key)
                 ctype, ext = "image/jpeg", "jpg"
             elif fmt == "tiff16":
                 img16 = (out.astype(np.uint16) * 257)          # 8bit -> 16bit，无损

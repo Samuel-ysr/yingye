@@ -173,18 +173,16 @@ export function buildBrushAlpha(mask, cols, rows) {
   const W = cols || 160;
   const H = rows || 160;
   const grid = new Float32Array(W * H);
+  const defSize = Number((mask.brush && mask.brush.size) || 0.06);
 
-  const radius = Math.max(0.004, Number(mask.brush.size || 0.05));
-  const erase = !!mask.brush.erase;
-
-  const stamp = (nx, ny) => {
-    const r = radius * Math.max(W, H);
+  const stamp = (nx, ny, size, erase) => {
+    const radius = Math.max(0.004, size) * Math.max(W, H);
     const cx = nx * W, cy = ny * H;
-    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(W - 1, Math.ceil(cx + r));
-    const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(H - 1, Math.ceil(cy + r));
+    const x0 = Math.max(0, Math.floor(cx - radius)), x1 = Math.min(W - 1, Math.ceil(cx + radius));
+    const y0 = Math.max(0, Math.floor(cy - radius)), y1 = Math.min(H - 1, Math.ceil(cy + radius));
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
-        const d = Math.hypot(x - cx, y - cy) / r;
+        const d = Math.hypot(x - cx, y - cy) / radius;
         if (d > 1) continue;
         const v = (1 - d * d) * (1 - d * d);
         const i = y * W + x;
@@ -193,16 +191,23 @@ export function buildBrushAlpha(mask, cols, rows) {
     }
   };
 
+  const pt = (i) => {
+    const a = pts[i];
+    if (Array.isArray(a) && a.length >= 2) {
+      return [Number(a[0]), Number(a[1]), Number(a[2] || defSize), !!a[3]];
+    }
+    return [Number(a.x), Number(a.y), defSize, false];
+  };
+
   for (let i = 0; i < pts.length; i++) {
-    const [nx, ny] = pts[i];
-    if (i > 0) {
-      const [px, py] = pts[i - 1];
-      const steps = Math.max(1, Math.ceil(Math.hypot(nx - px, ny - py) * 220));
-      for (let k = 1; k <= steps; k++) {
-        stamp(px + (nx - px) * k / steps, py + (ny - py) * k / steps);
-      }
-    } else {
-      stamp(nx, ny);
+    const [nx, ny, size, erase] = pt(i);
+    if (i === 0) { stamp(nx, ny, size, erase); continue; }
+    const [px, py, psize, perase] = pt(i - 1);
+    const steps = Math.max(1, Math.ceil(Math.hypot(nx - px, ny - py) * 220));
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      stamp(px + (nx - px) * t, py + (ny - py) * t,
+            psize + (size - psize) * t, erase || perase);
     }
   }
 

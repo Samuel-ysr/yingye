@@ -180,14 +180,14 @@ function drawMaskOverlay(ctx) {
     if (pts.length) {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(120,180,255,.55)';
-      ctx.lineWidth = Math.max(4, (mk.brush.size || 0.06) * previewW);
-      ctx.beginPath();
-      pts.forEach(([nx, ny], i) => {
-        const x = nx * previewW, y = ny * previewH;
-        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-      });
-      ctx.stroke();
+      ctx.fillStyle = 'rgba(120,180,255,.35)';
+      for (let i = 0; i < pts.length; i++) {
+        const [nx, ny, siz] = pts[i];
+        const r = Math.max(3, (siz || 0.06) * previewW / 2);
+        ctx.beginPath();
+        ctx.arc(nx * previewW, ny * previewH, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
   ctx.restore();
@@ -202,9 +202,13 @@ function showMaskGuide() {
 function brushPoint(e) {
   const cv = $('view');
   const r = cv.getBoundingClientRect();
+  const mk = (activeMask >= 0) ? P.masks[activeMask] : null;
+  const b = (mk && mk.brush) || {};
   return [
     Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
     Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
+    Number(b.size || 0.06),
+    !!b.erase,
   ];
 }
 
@@ -216,6 +220,7 @@ function brushBind() {
     if (!mk || mk.type !== 'brush') return;
     e.preventDefault();
     BRUSH.drawing = true;
+    mk.alpha = null;
     mk.brush.points = mk.brush.points || [];
     mk.brush.points.push(brushPoint(e));
     try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -225,6 +230,7 @@ function brushBind() {
     if (!BRUSH.drawing || !BRUSH.on) return;
     const mk = P.masks[activeMask];
     if (!mk) return;
+    mk.alpha = null;
     mk.brush.points.push(brushPoint(e));
     render();
   });
@@ -329,10 +335,13 @@ $('more').onclick = (e) => {
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#menu') && !e.target.closest('#more')) $('menu').classList.remove('show');
 });
-$('exportCfg').onclick = () => {
-  $('menu').classList.remove('show');
-  openCat('export', null);
-};
+const exportCfgBtn = $('exportCfg');
+if (exportCfgBtn) {
+  exportCfgBtn.onclick = () => {
+    $('menu').classList.remove('show');
+    openCat('export', null);
+  };
+}
 
 $('reset').onclick = () => {
   Object.keys(P).forEach(k => {
@@ -738,11 +747,14 @@ async function aiApply(text) {
   });
 
   if (!acted) {
-    // 没命中关键词：按小幅度提亮
     P.exposure += 0.1 * k;
-    tip.textContent = '没太听懂，先做了一个轻微提亮';
+    tip.textContent = '没听懂「' + t + '」，先轻微提亮了一下（可用词：磨皮/瘦脸/大眼/去灰/电影/日系/暖/冷/黑白/天空）';
   } else {
-    tip.textContent = '已按「' + t + '」调整';
+    tip.textContent = '已应用：' + hits.map(h => ({
+      smooth: '磨皮', slim: '瘦脸', eyes: '大眼', clear: '去灰通透',
+      cinema: '电影感', jp: '日系', bw: '黑白', warm: '偏暖', cool: '偏冷',
+      sky: '天空蒙版', lower: '下半蒙版', center: '中心蒙版',
+    }[h] || h)).join(' + ');
   }
   renderPanel(); schedule(); pushHistory();
 }
@@ -857,7 +869,7 @@ function syncDots() {
   const d = groupDirty();
   document.querySelectorAll('#mBar .mb').forEach(b => {
     const cat = b.dataset.cat;
-    b.classList.toggle('hasdot', cat === 'mask' ? d.mask : cat === 'preset' ? d.preset : d.edit);
+    b.classList.toggle('hasdot', cat === 'mask' ? d.mask : cat === 'edit' ? d.edit : false);
   });
   document.querySelectorAll('#mSubBar .msub').forEach(b => {
     const t = b.textContent.trim();
@@ -1131,9 +1143,15 @@ async function doExport(kind) {
   const b64 = dataUrl.split(',')[1];
 
   if (nativeBridge) {
-    const res = await nativeCall('save', { b64, mime }, 30000);
+    let original = '';
+    try {
+      if (fileBlob && fileBlob.size < 15 * 1024 * 1024) {
+        original = await fileToBase64(fileBlob);
+      }
+    } catch (e) {}
+    const res = await nativeCall('save', { b64, mime, original }, 40000);
     const tip = $('exportTip');
-    if (tip) tip.textContent = (res && res.ok) ? '已保存到相册' : '保存失败，请检查相册权限';
+    if (tip) tip.textContent = (res && res.ok) ? '已保存到相册（保留拍摄信息）' : '保存失败，请检查相册权限';
     return;
   }
 
