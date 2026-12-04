@@ -559,6 +559,16 @@
   #sheetBody { max-height: calc(48vh - 96px); overflow-y: auto;
                -webkit-overflow-scrolling: touch; padding-bottom: 8px; }
   #mSheet .handle { margin-bottom: 2px; }
+
+  /* 面板底边 = 底栏顶部（由 JS 量出来的 --barh 决定） */
+  #mSheet, #mSheet.tall {
+    bottom: var(--barh, 58px) !important;
+    padding-bottom: 8px !important;
+    height: auto !important;
+    max-height: calc(100vh - var(--barh, 58px) - 40px);
+  }
+  #sheetBody { max-height: calc(100vh - var(--barh, 58px) - 150px);
+               overflow-y: auto; padding-bottom: 6px; }
 </style>
 </head>
 <body>

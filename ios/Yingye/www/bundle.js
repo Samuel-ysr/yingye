@@ -1510,6 +1510,15 @@ gradeBind();
 mixBind();
 aiCfgBind();
 $('mHandle').onclick = () => closeSheet();
+function syncBarH() {
+  const bar = mBar;
+  if (!bar) return;
+  document.documentElement.style.setProperty('--barh', bar.offsetHeight + 'px');
+}
+window.addEventListener('resize', syncBarH);
+window.addEventListener('orientationchange', () => setTimeout(syncBarH, 300));
+
+syncBarH();
 syncTop();
 renderPanel();
 
