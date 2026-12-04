@@ -569,6 +569,10 @@
   }
   #sheetBody { max-height: calc(100vh - var(--barh, 58px) - 150px);
                overflow-y: auto; padding-bottom: 6px; }
+
+  /* 编辑面板只露三条滑杆 */
+  #mSheet.three { max-height: none !important; }
+  #mSheet.three #sheetBody { max-height: 114px; overflow-y: auto; }
 </style>
 </head>
 <body>

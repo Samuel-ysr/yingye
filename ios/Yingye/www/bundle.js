@@ -844,6 +844,7 @@ function openCat(cat, btn) {
   M.cat = cat;
   document.querySelectorAll('#mBar .mb').forEach(x => x.classList.toggle('on', !!btn && x === btn));
   $('mSheet').classList.toggle('tall', cat === 'ai' || cat === 'export');
+  $('mSheet').classList.toggle('three', cat === 'edit');
   $('mSheet').classList.add('show');
   document.body.classList.add('mobile-sheet-open');
   replayAnim();
