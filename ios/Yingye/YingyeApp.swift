@@ -13,7 +13,7 @@ struct YingyeApp: App {
     }
 }
 
-final class Bridge: NSObject, WKScriptMessageHandler {
+final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     weak var webView: WKWebView?
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -37,6 +37,20 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         default:
             break
         }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        applyInsets()
+    }
+
+    /// 把安全区高度注入 CSS 变量
+    func applyInsets() {
+        guard let wv = webView else { return }
+        let top = wv.safeAreaInsets.top
+        let bottom = wv.safeAreaInsets.bottom
+        let js = "document.documentElement.style.setProperty('--sai-top','\(max(0, top))px');" +
+                 "document.documentElement.style.setProperty('--sai-bottom','\(max(0, bottom))px');"
+        wv.evaluateJavaScript(js)
     }
 
     private func reply(id: String, dict: [String: Any]) {
@@ -143,7 +157,7 @@ struct WebContainer: UIViewRepresentable {
         wv.scrollView.backgroundColor = .black
         wv.scrollView.bounces = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
-        wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        wv.navigationDelegate = bridge
         bridge.webView = wv
 
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
@@ -152,5 +166,9 @@ struct WebContainer: UIViewRepresentable {
         return wv
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            bridge.applyInsets()
+        }
+    }
 }

@@ -17,8 +17,8 @@
     .left, .right, .film { display: none !important; }
 
     /* 顶栏 */
-    #mTop { display: flex; grid-area: top; align-items: center; gap: 6px;
-           padding: calc(env(safe-area-inset-top, 0px) + 8px) 10px 8px;
+    #mTop { display: flex !important; grid-area: top; align-items: center; gap: 6px;
+           padding: calc(var(--sai-top, 0px) + 8px) 10px 8px;
             background: rgba(16,16,16,.86);
             -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
             border-bottom: 1px solid rgba(255,255,255,.08); }
@@ -34,7 +34,7 @@
 
     /* 更多菜单 */
     #mMenu.show { display: block !important; position: fixed;
-                  top: calc(52px + env(safe-area-inset-top)); right: 10px; z-index: 999;
+                  top: calc(52px + var(--sai-top, 0px)); right: 10px; z-index: 999;
                   background: #232323; border: 1px solid #3a3a3a; border-radius: 10px;
                   box-shadow: 0 8px 24px rgba(0,0,0,.5); overflow: hidden; }
     .mMenuItem { display: block; width: 100%; padding: 11px 18px; border: 0; background: none;
@@ -42,8 +42,9 @@
     .mMenuItem:active { background: #333; }
 
     /* 底部工具条 */
-    #mBar { display: flex; grid-area: bar; align-items: stretch; position: relative; z-index: 40;
-           padding-bottom: env(safe-area-inset-bottom, 0px);
+    #mBar { display: flex !important; grid-area: bar; align-items: stretch;
+           position: relative; z-index: 40;
+           padding-bottom: var(--sai-bottom, 0px);
             background: rgba(14,14,14,.86);
             -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
             border-top: 1px solid rgba(255,255,255,.08); }
@@ -55,14 +56,14 @@
 
     /* 面板：固定矮高度 + 内部滚动 + 半透明 */
     #mSheet { position: fixed; left: 0; right: 0;
-              bottom: calc(58px + env(safe-area-inset-bottom, 0px)); z-index: 30;
+              bottom: calc(58px + var(--sai-bottom, 0px)); z-index: 30;
               background: rgba(22,22,22,.78);
               -webkit-backdrop-filter: blur(18px) saturate(1.2);
               backdrop-filter: blur(18px) saturate(1.2);
               border-top: 1px solid rgba(255,255,255,.10);
               border-radius: 14px 14px 0 0;
               height: 21vh; flex-direction: column;
-              padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+              padding: 8px 12px calc(10px + var(--sai-bottom, 0px));
               box-shadow: 0 -8px 30px rgba(0,0,0,.5); }
     #mSheet.show { display: flex; }
     #mSheetBody { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 6px; }
@@ -129,7 +130,7 @@
     #mCurve canvas { width: min(80vw, 52vh); height: min(80vw, 52vh);
                      background: rgba(0,0,0,.28); border-radius: 6px; touch-action: none; }
     #mCurve .mcBottom { display: flex; align-items: center; justify-content: space-around;
-                        padding: 12px 10px calc(16px + env(safe-area-inset-bottom));
+                        padding: 12px 10px calc(16px + var(--sai-bottom, 0px));
                         background: rgba(0,0,0,.55); pointer-events: auto; }
     #mCurve .mcCh { width: 30px; height: 30px; border-radius: 50%;
                     border: 2px solid rgba(255,255,255,.5); background: transparent; }
@@ -172,7 +173,7 @@
     #mGrade canvas { width: min(70vw, 44vh); height: min(70vw, 44vh); border-radius: 50%;
                      touch-action: none; box-shadow: 0 0 0 1px rgba(255,255,255,.18); }
     #mGrade .mcBottom { display: flex; align-items: center; gap: 8px;
-                        padding: 10px 12px calc(16px + env(safe-area-inset-bottom));
+                        padding: 10px 12px calc(16px + var(--sai-bottom, 0px));
                         background: rgba(0,0,0,.55); pointer-events: auto; }
     #mGrade .mrow { display: flex; align-items: center; gap: 8px; flex: 1; }
     #mGrade .mrow label { color: #bbb; font-size: 12px; width: 40px; }
@@ -218,7 +219,7 @@
       padding-top: 10px; padding-bottom: 10px; }
     #mMixBody { background: rgba(18,18,18,.9);
                 -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
-                padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+                padding-bottom: calc(18px + var(--sai-bottom, 0px)); }
   }
 
   /* 混色：纯色圆点 + 彩色滑杆 */
@@ -257,7 +258,7 @@
     #mGrade canvas { width: min(42vw, 22vh); height: min(42vw, 22vh); }
     #mGrade .mcBottom { background: rgba(12,12,12,.5);
                         -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-                        padding: 6px 12px calc(10px + env(safe-area-inset-bottom)); }
+                        padding: 6px 12px calc(10px + var(--sai-bottom, 0px)); }
     #mGrade .mcTop { padding-top: 10px; }
     #mGrade .mcTop .t { font-size: 14px; }
     #mGrade .gtab { padding: 5px 12px; font-size: 11px; }
@@ -419,7 +420,7 @@
     .cfgMask.mobile .cfgCard {
       width: 100%; max-width: none; height: 100%;
       border: 0; border-radius: 0; box-shadow: none;
-      padding: calc(18px + env(safe-area-inset-top)) 18px 24px;
+      padding: calc(18px + var(--sai-top, 0px)) 18px 24px;
       animation: cfgPop .22s cubic-bezier(.2,.8,.2,1);
     }
     .cfgMask.mobile .cfgField { margin-bottom: 16px; }
@@ -445,7 +446,7 @@
 
   #menu { display: none; }
   #menu.show { display: block !important; position: fixed;
-               top: calc(52px + env(safe-area-inset-top)); right: 10px; z-index: 999;
+               top: calc(52px + var(--sai-top, 0px)); right: 10px; z-index: 999;
                background: #232323; border: 1px solid #3a3a3a; border-radius: 10px;
                box-shadow: 0 8px 24px rgba(0,0,0,.5); overflow: hidden; }
 
@@ -467,7 +468,7 @@
   #gradeCanvas { width: min(74vw, 40vh); height: min(74vw, 40vh); border-radius: 50%;
                  touch-action: none; box-shadow: 0 0 0 1px rgba(255,255,255,.18); }
   .lvOverlay .oBottom { display: flex; align-items: center; gap: 10px;
-                        padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+                        padding: 12px 16px calc(16px + var(--sai-bottom, 0px));
                         background: rgba(18,18,20,.9); pointer-events: auto; }
   .chDot { width: 28px; height: 28px; border-radius: 50%;
            border: 2px solid rgba(255,255,255,.45); background: transparent; }
@@ -489,6 +490,34 @@
   .mixDot.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.3); }
   #mixBody { padding: 10px 16px 20px; pointer-events: auto; }
 
+
+  /* ===== 固定布局（不依赖 grid） ===== */
+  body { display: block !important; height: 100%; overflow: hidden; background: #000; }
+  #mTop {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+    height: calc(52px + var(--sai-top, 0px));
+    padding-top: var(--sai-top, 0px);
+    padding-left: 10px; padding-right: 10px;
+    display: flex !important; align-items: center; gap: 6px;
+    background: rgba(16,16,16,.92);
+    border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  #stage {
+    position: fixed; left: 0; right: 0;
+    top: calc(52px + var(--sai-top, 0px));
+    bottom: calc(58px + var(--sai-bottom, 0px));
+    display: flex; align-items: center; justify-content: center;
+    background: #000; overflow: hidden;
+  }
+  #mBar {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 40;
+    height: calc(58px + var(--sai-bottom, 0px));
+    padding-bottom: var(--sai-bottom, 0px);
+    display: flex !important; align-items: stretch;
+    background: rgba(14,14,14,.92);
+    border-top: 1px solid rgba(255,255,255,.08);
+  }
+  #mSheet { bottom: calc(58px + var(--sai-bottom, 0px)) !important; }
 </style>
 </head>
 <body>
