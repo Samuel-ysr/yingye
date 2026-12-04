@@ -321,7 +321,7 @@ async function loadFile(file) {
 $('pick').onclick = () => $('file').click();
 $('undo').onclick = undo;
 $('redo').onclick = redo;
-$('share').onclick = () => doExport('jpeg');
+$('share').onclick = () => openCat('export', null);
 $('more').onclick = (e) => {
   e.stopPropagation();
   $('menu').classList.toggle('show');
@@ -603,7 +603,8 @@ function renderPanel() {
 
     const tip = document.createElement('div');
     tip.className = 'mh';
-    tip.textContent = '按原图尺寸重新计算，大图可能要几秒';
+    tip.id = 'exportTip';
+    tip.textContent = '按原图尺寸重新计算，保存到相册';
     body.appendChild(tip);
     return;
   }
@@ -1125,13 +1126,22 @@ async function doExport(kind) {
   const out = processImage(data.data, w, h, P);
   ctx.putImageData(new ImageData(out, w, h), 0, 0);
 
-  cv.toBlob((blob) => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = (fileName || 'yingye').replace(/\.[^.]+$/, '') + (kind === 'png' ? '.png' : '.jpg');
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  }, kind === 'png' ? 'image/png' : 'image/jpeg', EXPORT.quality / 100);
+  const mime = kind === 'png' ? 'image/png' : 'image/jpeg';
+  const dataUrl = cv.toDataURL(mime, EXPORT.quality / 100);
+  const b64 = dataUrl.split(',')[1];
+
+  if (nativeBridge) {
+    const res = await nativeCall('save', { b64, mime }, 30000);
+    const tip = $('exportTip');
+    if (tip) tip.textContent = (res && res.ok) ? '已保存到相册' : '保存失败，请检查相册权限';
+    return;
+  }
+
+  // 浏览器兜底
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = (fileName || 'yingye').replace(/\.[^.]+$/, '') + (kind === 'png' ? '.png' : '.jpg');
+  a.click();
 }
 
 /* ================= LUT ================= */
