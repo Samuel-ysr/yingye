@@ -1,0 +1,13 @@
+﻿__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+samples/
+out/
+luts/*.cube
+key.txt
+*.log
+*.log.*
+*.zip
+icon/*.png
