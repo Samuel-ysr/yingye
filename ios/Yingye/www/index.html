@@ -72,6 +72,33 @@
     <div id="empty">点左上角「打开照片」开始<br><span style="font-size:12px">全部在本机处理，不联网</span></div>
   </div>
 
+<div class="overlay" id="curveBox">
+  <div class="oTop"><span>曲线</span><button id="curveDone">完成</button></div>
+  <div class="oStage"><canvas id="curveCanvas"></canvas></div>
+  <div class="oBottom">
+    <button class="chDot on" data-ch="rgb"></button>
+    <button class="chDot" data-ch="r"></button>
+    <button class="chDot" data-ch="g"></button>
+    <button class="chDot" data-ch="b"></button>
+    <button class="chDot" id="curveReset" style="border-color:#666;color:#ccc;font-size:13px">↺</button>
+  </div>
+</div>
+
+<div class="overlay" id="gradeBox">
+  <div class="oTop"><span>颜色分级</span><button id="gradeDone">完成</button></div>
+  <div class="zones" id="gradeZones">
+    <button class="zone on" data-zone="shadow">阴影</button>
+    <button class="zone" data-zone="mid">中间调</button>
+    <button class="zone" data-zone="high">高光</button>
+  </div>
+  <div class="oStage"><canvas id="gradeCanvas"></canvas></div>
+  <div class="oBottom" style="margin-top:auto">
+    <span style="font-size:12px;color:#bbb">饱和</span>
+    <input type="range" id="gradeSat" min="0" max="100" value="0" style="flex:1;accent-color:#fff">
+    <span id="gradeSatVal" style="width:34px;text-align:right;color:#eee;font-size:11px">0</span>
+  </div>
+</div>
+
   <div id="sheet">
     <div id="subbar"></div>
     <div id="panel"></div>
@@ -88,7 +115,7 @@
   <input type="file" id="lutFile" accept=".cube,text/plain" style="display:none">
 
 <script type="module">
-import { processImage, parseCube } from './engine.js';
+import { processImage, parseCube, monotoneCurve } from './engine.js';
 
 const P = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
@@ -146,7 +173,26 @@ $('lutFile').onchange = async (e) => {
 
 async function loadFile(file) {
   if (!file) return;
-  const bmp = await createImageBitmap(file);
+  let blobSource = file;
+
+  if (nativeBridge) {
+    try {
+      const b64 = await fileToBase64(file);
+      const res = await nativeCall('decode', { b64, name: file.name }, 20000);
+      if (res && res.ok && res.dataUrl) {
+        const resp = await fetch(res.dataUrl);
+        blobSource = await resp.blob();
+      }
+    } catch (e) {}
+  }
+
+  let bmp;
+  try {
+    bmp = await createImageBitmap(blobSource);
+  } catch (e) {
+    alert('这个格式解不开：' + file.name);
+    return;
+  }
   imgCanvas = document.createElement('canvas');
   const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
   previewW = Math.round(bmp.width * scale);
@@ -156,6 +202,9 @@ async function loadFile(file) {
   const ctx = imgCanvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0, previewW, previewH);
   srcData = ctx.getImageData(0, 0, previewW, previewH);
+
+  const hint = await detectFaceHint(imgCanvas);
+  if (hint) P.faceHint = hint;
   $('empty').style.display = 'none';
   $('name').textContent = file.name;
   $('save').disabled = false;
@@ -321,6 +370,21 @@ function renderPanel() {
     subbar.appendChild(b);
   });
 
+  if (sub === 'light') {
+    const cb = document.createElement('button');
+    cb.className = 'msub';
+    cb.textContent = '∿ 曲线';
+    cb.onclick = () => curveOpen();
+    subbar.appendChild(cb);
+  }
+  if (sub === 'color') {
+    const gb = document.createElement('button');
+    gb.className = 'msub';
+    gb.textContent = '分级';
+    gb.onclick = () => gradeOpen();
+    subbar.appendChild(gb);
+  }
+
   (GROUPS[sub] || []).forEach(([key,label,min,max,step,dec]) => {
     const row = document.createElement('div');
     row.className = 'row';
@@ -365,6 +429,274 @@ async function doExport(kind) {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }, kind === 'png' ? 'image/png' : 'image/jpeg', 0.95);
 }
+
+
+
+/* ---------- 原生桥（RAW 解码 / 人脸关键点） ---------- */
+const nativeBridge = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.yingye) || null;
+const nativeCbs = {};
+
+window.__nativeResult = function (id, payload) {
+  const cb = nativeCbs[id];
+  if (cb) { delete nativeCbs[id]; cb(payload); }
+};
+
+function nativeCall(action, data, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!nativeBridge) { resolve(null); return; }
+    const id = 'r' + Math.random().toString(36).slice(2);
+    nativeCbs[id] = resolve;
+    nativeBridge.postMessage({ action, id, data });
+    setTimeout(() => {
+      if (nativeCbs[id]) { delete nativeCbs[id]; resolve(null); }
+    }, timeoutMs || 20000);
+  });
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const s = String(fr.result);
+      resolve(s.includes(',') ? s.split(',')[1] : s);
+    };
+    fr.onerror = reject;
+    fr.readAsDataURL(file);
+  });
+}
+
+/* 用 Vision 找人脸关键点 */
+async function detectFaceHint(canvas) {
+  if (!nativeBridge) return null;
+  try {
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+    const res = await nativeCall('face', { b64: dataUrl }, 8000);
+    if (res && res.ok && res.box) {
+      return { box: res.box, eyes: res.eyes || null };
+    }
+  } catch (e) {}
+  return null;
+}
+
+/* ---------- 曲线编辑器 ---------- */
+const MC = { ch: 'rgb', drag: -1 };
+let curveTimer = null;
+
+function curvePts() {
+  return (P.curves[MC.ch] || [[0, 0], [1, 1]]).slice().sort((a, b) => a[0] - b[0]);
+}
+
+function curveOpen() {
+  $('curveBox').classList.add('show');
+  MC.ch = 'rgb';
+  document.querySelectorAll('#curveBox .chDot').forEach(b => b.classList.toggle('on', b.dataset.ch === 'rgb'));
+  requestAnimationFrame(() => { curveResize(); curveDraw(); });
+}
+
+function curveResize() {
+  const cv = $('curveCanvas');
+  const r = cv.getBoundingClientRect();
+  cv.width = Math.max(140, Math.round(r.width));
+  cv.height = Math.max(140, Math.round(r.height));
+}
+
+function curveDraw() {
+  const cv = $('curveCanvas');
+  if (!cv.width) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(255,255,255,.15)';
+  for (let i = 1; i < 4; i++) {
+    ctx.beginPath(); ctx.moveTo(i * W / 4, 0); ctx.lineTo(i * W / 4, H); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * H / 4); ctx.lineTo(W, i * H / 4); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,.22)';
+  ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(W, 0); ctx.stroke();
+
+  const color = MC.ch === 'rgb' ? '#fff' : MC.ch === 'r' ? '#ff5a5a' : MC.ch === 'g' ? '#4fbf5f' : '#4a90d9';
+  const lut = monotoneCurve(curvePts(), 128);
+  ctx.strokeStyle = color; ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < 128; i++) {
+    const x = i / 127, y = lut[i];
+    const px = x * W, py = (1 - y) * H;
+    i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  curvePts().forEach(pt => {
+    ctx.beginPath();
+    ctx.arc(pt[0] * W, (1 - pt[1]) * H, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#111'; ctx.fill();
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+  });
+}
+
+function easeCurve() {
+  clearTimeout(curveTimer);
+  curveTimer = setTimeout(() => render(), 180);
+}
+
+function curveBind() {
+  const cv = $('curveCanvas');
+  const norm = (e) => {
+    const r = cv.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+            Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height))];
+  };
+  const hit = (e) => {
+    const r = cv.getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    let best = -1, bd = 22;
+    curvePts().forEach((pt, i) => {
+      const d = Math.hypot(pt[0] * r.width - x, (1 - pt[1]) * r.height - y);
+      if (d < bd) { bd = d; best = i; }
+    });
+    return best;
+  };
+
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const pts = P.curves[MC.ch];
+    let idx = hit(e);
+    if (idx < 0) {
+      const [nx, ny] = norm(e);
+      pts.push([nx, ny]);
+      pts.sort((a, b) => a[0] - b[0]);
+      idx = pts.findIndex(pt => Math.abs(pt[0] - nx) < 1e-6);
+    }
+    MC.drag = idx;
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    curveDraw();
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (MC.drag < 0) return;
+    const pts = P.curves[MC.ch];
+    const [nx, ny] = norm(e);
+    pts[MC.drag][1] = ny;
+    if (MC.drag > 0 && MC.drag < pts.length - 1) {
+      pts[MC.drag][0] = nx;
+      const cur = pts[MC.drag];
+      pts.sort((a, b) => a[0] - b[0]);
+      MC.drag = pts.indexOf(cur);
+    }
+    curveDraw(); easeCurve();
+  });
+  cv.addEventListener('pointerup', () => { MC.drag = -1; curveDraw(); });
+
+  document.querySelectorAll('#curveBox .chDot[data-ch]').forEach(b => {
+    b.onclick = () => {
+      MC.ch = b.dataset.ch;
+      document.querySelectorAll('#curveBox .chDot').forEach(x => x.classList.toggle('on', x === b));
+      curveDraw();
+    };
+  });
+  $('curveReset').onclick = () => {
+    P.curves[MC.ch] = [[0, 0], [1, 1]];
+    curveDraw(); render();
+  };
+  $('curveDone').onclick = () => { $('curveBox').classList.remove('show'); render(); };
+}
+
+/* ---------- 颜色分级 ---------- */
+const MG = { zone: 'shadow', hue: 0, sat: 0 };
+const MG_KEY = {
+  shadow: ['grade_shadow_hue', 'grade_shadow_sat'],
+  mid: ['grade_mid_hue', 'grade_mid_sat'],
+  high: ['grade_high_hue', 'grade_high_sat'],
+};
+
+function gradeOpen() {
+  $('gradeBox').classList.add('show');
+  gradeLoad();
+  requestAnimationFrame(() => { gradeResize(); gradeDraw(); });
+}
+
+function gradeLoad() {
+  const [hk, sk] = MG_KEY[MG.zone];
+  MG.hue = Number(P[hk] ?? 0);
+  MG.sat = Number(P[sk] ?? 0);
+  $('gradeSat').value = MG.sat;
+  $('gradeSatVal').textContent = Math.round(MG.sat);
+  document.querySelectorAll('#gradeZones .zone').forEach(b => b.classList.toggle('on', b.dataset.zone === MG.zone));
+}
+
+function gradeResize() {
+  const cv = $('gradeCanvas');
+  const r = cv.getBoundingClientRect();
+  cv.width = Math.round(r.width);
+  cv.height = Math.round(r.height);
+}
+
+function gradeDraw() {
+  const cv = $('gradeCanvas');
+  if (!cv.width) return;
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2, R = Math.min(W, H) / 2 - 2;
+  ctx.clearRect(0, 0, W, H);
+
+  for (let ang = 0; ang < 360; ang += 3) {
+    const a0 = (ang - 1.5) * Math.PI / 180, a1 = (ang + 1.5) * Math.PI / 180;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R, a0, a1);
+    ctx.closePath();
+    ctx.fillStyle = `hsl(${ang},100%,55%)`;
+    ctx.fill();
+  }
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+  g.addColorStop(0, 'rgba(255,255,255,.95)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+
+  if (MG.sat > 0.5) {
+    const a = MG.hue * Math.PI / 180;
+    const d = (MG.sat / 100) * R;
+    const px = cx + Math.cos(a) * d, py = cy + Math.sin(a) * d;
+    ctx.beginPath(); ctx.arc(px, py, 10, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.fill();
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
+  }
+}
+
+function gradeBind() {
+  const cv = $('gradeCanvas');
+  const pick = (e) => {
+    const r = cv.getBoundingClientRect();
+    const x = e.clientX - r.left - r.width / 2;
+    const y = e.clientY - r.top - r.height / 2;
+    const R = Math.min(r.width, r.height) / 2;
+    MG.sat = Math.round(Math.min(1, Math.hypot(x, y) / R) * 100);
+    MG.hue = Math.round((Math.atan2(y, x) * 180 / Math.PI + 360) % 360);
+    const [hk, sk] = MG_KEY[MG.zone];
+    P[hk] = MG.hue; P[sk] = MG.sat;
+    $('gradeSat').value = MG.sat;
+    $('gradeSatVal').textContent = MG.sat;
+    gradeDraw();
+    easeCurve();
+  };
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); pick(e);
+    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  cv.addEventListener('pointermove', (e) => { if (e.buttons) pick(e); });
+
+  $('gradeSat').oninput = (e) => {
+    MG.sat = Number(e.target.value);
+    $('gradeSatVal').textContent = MG.sat;
+    P[MG_KEY[MG.zone][1]] = MG.sat;
+    gradeDraw(); easeCurve();
+  };
+  document.querySelectorAll('#gradeZones .zone').forEach(b => {
+    b.onclick = () => { MG.zone = b.dataset.zone; gradeLoad(); gradeDraw(); };
+  });
+  $('gradeDone').onclick = () => { $('gradeBox').classList.remove('show'); render(); };
+}
+
+curveBind();
+gradeBind();
 
 window.__yingye = { P, render, processImage, get state() { return { previewW, previewH, lastMs: window.__lastMs }; } };
 </script>

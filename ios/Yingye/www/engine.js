@@ -39,7 +39,7 @@ function hslToRgb(h, s, l) {
 const HUE_CENTER = { red: 0, orange: 30, yellow: 60, green: 120, aqua: 180, blue: 220, purple: 280, magenta: 320 };
 
 /* ---------- 曲线 LUT ---------- */
-function monotoneCurve(points, n) {
+export function monotoneCurve(points, n) {
   const pts = points.slice().sort((a, b) => a[0] - b[0]);
   if (pts.length < 2) return new Float32Array(n).map((_, i) => i / (n - 1));
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
@@ -519,7 +519,19 @@ function portraitPass(data, w, h, p) {
   const eyes = Number(p.face_eyes || 0) / 100;
 
   const mask = skinMask(data, w, h);
-  const box = faceBBox(mask, w, h);
+  let box = null, eyePts = null;
+
+  // 原生 Vision 关键点（归一化坐标）
+  const hint = p.faceHint;
+  if (hint && hint.box && hint.eyes && hint.eyes.length === 2) {
+    box = {
+      x: hint.box.x * w, y: hint.box.y * h,
+      w: hint.box.w * w, h: hint.box.h * h,
+    };
+    eyePts = hint.eyes.map(([ex, ey]) => [ex * w, ey * h]);
+  } else {
+    box = faceBBox(mask, w, h);
+  }
 
   // 磨皮
   if (smooth > 0.005) {
@@ -542,8 +554,8 @@ function portraitPass(data, w, h, p) {
     const cx = box.x + box.w / 2;
     const eyeR = Math.max(6, box.w * 0.13);
     const eyeK = eyes * 0.26;
-    const eyeC = [[box.x + box.w * 0.32, box.y + box.h * 0.40],
-                  [box.x + box.w * 0.68, box.y + box.h * 0.40]];
+    const eyeC = eyePts || [[box.x + box.w * 0.32, box.y + box.h * 0.40],
+                            [box.x + box.w * 0.68, box.y + box.h * 0.40]];
     const slimK = slim * 0.13;
 
     for (let y = 0; y < h; y++) {
