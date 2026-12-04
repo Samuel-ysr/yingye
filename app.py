@@ -2128,7 +2128,7 @@ function showImage(url, isAfter){
 
 
 /* ---------- 撤销 / 重做 ---------- */
-function updateHistoryButtons(){
+function updateHistoryButtonsCore(){
   const u = $('undo'), r = $('redo');
   if (u) u.disabled = histIdx <= 0;
   if (r) r.disabled = histIdx < 0 || histIdx >= history.length - 1;
@@ -3379,9 +3379,8 @@ function mSyncTop(){
   $('mRedo').disabled = histIdx < 0 || histIdx >= history.length - 1;
 }
 
-const _origUpdateHistoryButtons = window.updateHistoryButtons;
 function updateHistoryButtons(){
-  if (typeof _origUpdateHistoryButtons === 'function') _origUpdateHistoryButtons();
+  updateHistoryButtonsCore();
   if (M.isMobile) mSyncTop();
 }
 
