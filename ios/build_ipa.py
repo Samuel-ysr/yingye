@@ -17,7 +17,7 @@ ENV = dict(os.environ, HTTPS_PROXY="http://127.0.0.1:7897", GIT_TERMINAL_PROMPT=
 
 def run(cmd, check=True, capture=True):
     r = subprocess.run(cmd, cwd=ROOT, env=ENV, shell=isinstance(cmd, str),
-                       capture_output=capture, text=True)
+                       capture_output=capture, text=True, encoding="utf-8", errors="replace")
     if check and r.returncode != 0:
         print((r.stdout or "") + (r.stderr or ""))
         raise SystemExit(f"失败: {cmd}")
@@ -27,7 +27,7 @@ def run(cmd, check=True, capture=True):
 def token():
     r = subprocess.run([GIT, "credential", "fill"], cwd=ROOT, env=ENV,
                        input="protocol=https\nhost=github.com\n\n",
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     for line in r.stdout.splitlines():
         if line.startswith("password="):
             return line.split("=", 1)[1].strip()
@@ -62,7 +62,7 @@ def main():
     for _ in range(5):
         r = subprocess.run([GH, "workflow", "run", "build-ios.yml", "--repo", REPO,
                             "-f", f"tag={TAG}"], cwd=ROOT, env=env2,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode == 0:
             break
         time.sleep(6)
@@ -70,7 +70,7 @@ def main():
 
     def api(path):
         r = subprocess.run([GH, "api", path], cwd=ROOT, env=env2,
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
         return json.loads(r.stdout)
 
     time.sleep(20)
