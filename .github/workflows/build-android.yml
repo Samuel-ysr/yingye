@@ -27,6 +27,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v3
 
+      - name: Install NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.3.11579264" > /dev/null || true
+          ls "$ANDROID_HOME/ndk" || true
+
       - name: Copy web assets (same as iOS)
         run: |
           mkdir -p android/app/src/main/assets/www

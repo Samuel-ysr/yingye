@@ -73,18 +73,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        /** 让网页拿到格式支持范围内的图片（JPEG/PNG/WebP/HEIC） */
+        /** 让网页拿到图片；RAW 走 LibRaw */
         @JavascriptInterface
         fun decodeImage(b64: String): String {
             return try {
                 val raw = if (b64.contains(",")) b64.substringAfter(",") else b64
                 val bytes = Base64.decode(raw, Base64.DEFAULT)
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return ""
-                val out = ByteArrayOutputStream()
-                bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+
+                // 先试系统解码（JPEG/PNG/WebP/HEIC）
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp != null) {
+                    val out = ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    bmp.recycle()
+                    return "data:image/jpeg;base64," +
+                            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                }
+
+                // 系统解不了，按 RAW 试
+                val jpeg = RawDecoder.decodeToJpeg(bytes) ?: return ""
                 "data:image/jpeg;base64," +
-                        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            } catch (e: Exception) {
+                        Base64.encodeToString(jpeg, Base64.NO_WRAP)
+            } catch (e: Throwable) {
                 ""
             }
         }
