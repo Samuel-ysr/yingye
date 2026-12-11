@@ -53,7 +53,8 @@ jobs:
           $BT/apksigner sign --ks ../../../../keystore.jks \
             --ks-pass pass:yingye123 --out ../../../../yingye-android.apk aligned.apk
           $BT/apksigner verify ../../../../yingye-android.apk
-          ls -lh ../../../../yingye-android.apk
+          cp ../../../../yingye-android.apk "$GITHUB_WORKSPACE/android/yingye-android.apk"
+          ls -lh "$GITHUB_WORKSPACE/android/yingye-android.apk"
 
       - name: Upload to release
         uses: softprops/action-gh-release@v2
