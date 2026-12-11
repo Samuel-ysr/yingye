@@ -813,7 +813,23 @@ function render() {
 }
 
 /* 叠加显示当前蒙版范围（红色） */
+let guideVisible = false;
+let guideTimer2 = null;
+
+function showMaskGuide(duration) {
+  guideVisible = true;
+  clearTimeout(guideTimer2);
+  render();
+  if (duration !== 0) {
+    guideTimer2 = setTimeout(() => {
+      guideVisible = false;
+      render();
+    }, duration || 1200);
+  }
+}
+
 function drawMaskOverlay(ctx) {
+  if (!guideVisible) return;
   if (M.cat !== 'mask' || activeMask < 0) return;
   const mk = P.masks[activeMask];
   if (!mk) return;
@@ -888,17 +904,15 @@ function drawMaskOverlay(ctx) {
   ctx.restore();
 }
 
-function showMaskGuide() {
-  clearTimeout(guideTimer);
-  render();
-}
+
 
 /* ================= 画笔（画布式，连贯笔迹） ================= */
 function brushCanvasFor(mk) {
-  if (mk._canvas) return mk._canvas;
-  const scale = 512 / Math.max(1, previewW);
+  if (mk._canvas && mk._cw === 512 && mk._ch > 0) return mk._canvas;
+  const iw = previewW || 1;
+  const ih = previewH || 1;
   const cw = 512;
-  const ch = Math.max(64, Math.round(previewH * scale));
+  const ch = Math.max(64, Math.round(cw * ih / iw));
   const cv = document.createElement('canvas');
   cv.width = cw;
   cv.height = ch;
@@ -965,17 +979,27 @@ function commitBrushAlpha(mk) {
   mk.alphaStep = 2;
 }
 
-function brushPoint(e) {
+function viewPoint(e) {
   const cv = $('view');
   const r = cv.getBoundingClientRect();
+  const iw = cv.width || previewW || 1;
+  const ih = cv.height || previewH || 1;
+  const scale = Math.min(r.width / iw, r.height / ih);
+  const dispW = iw * scale;
+  const dispH = ih * scale;
+  const ox = (r.width - dispW) / 2;
+  const oy = (r.height - dispH) / 2;
+  return [
+    Math.min(1, Math.max(0, (e.clientX - r.left - ox) / dispW)),
+    Math.min(1, Math.max(0, (e.clientY - r.top - oy) / dispH)),
+  ];
+}
+
+function brushPoint(e) {
+  const [nx, ny] = viewPoint(e);
   const mk = (activeMask >= 0) ? P.masks[activeMask] : null;
   const b = (mk && mk.brush) || {};
-  return [
-    Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
-    Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
-    Number(b.size || 0.06),
-    !!b.erase,
-  ];
+  return [nx, ny, Number(b.size || 0.06), !!b.erase];
 }
 
 function brushBind() {
@@ -987,6 +1011,8 @@ function brushBind() {
     if (!mk || mk.type !== 'brush') return;
     e.preventDefault();
     BRUSH.drawing = true;
+    guideVisible = true;
+    clearTimeout(guideTimer2);
     mk.brush.points = mk.brush.points || [];
     const cv = brushCanvasFor(mk);
     const ctx = cv.getContext('2d');
@@ -1054,6 +1080,7 @@ function brushBind() {
     if (mk) commitBrushAlpha(mk);
     schedule();
     pushHistory();
+    showMaskGuide(1200);
   };
   view.addEventListener('pointerup', stop);
   view.addEventListener('pointercancel', stop);
@@ -1181,6 +1208,7 @@ function openCat(cat, btn) {
   document.body.classList.add('mobile-sheet-open');
   replayAnim();
   renderPanel();
+  if (cat === 'mask') setTimeout(() => showMaskGuide(1200), 30);
 }
 
 function closeSheet() {
@@ -1291,7 +1319,7 @@ function renderPanel() {
       const nm = mk.type === 'linear' ? '线性' : mk.type === 'radial' ? '径向'
                 : mk.type === 'sky' ? '天空' : '画笔';
       c.textContent = nm + ' ' + (i + 1);
-      c.onclick = () => { activeMask = i; renderPanel(); schedule(); };
+      c.onclick = () => { activeMask = i; renderPanel(); schedule(); showMaskGuide(1200); };
       chips.appendChild(c);
     });
     body.appendChild(chips);
@@ -1313,6 +1341,7 @@ function renderPanel() {
         });
         activeMask = P.masks.length - 1;
         renderPanel(); pushHistory();
+        showMaskGuide(1200);
       };
       grid.appendChild(b);
     });
@@ -1358,7 +1387,16 @@ function renderPanel() {
       clr.className = 'mbtn2';
       clr.style.cssText = 'width:100%;color:#e08a8a';
       clr.textContent = '清空笔迹';
-      clr.onclick = () => { mk.brush.points = []; mk.alpha = null; schedule(); renderPanel(); };
+      clr.onclick = () => {
+        mk.brush.points = [];
+        mk.alpha = null;
+        if (mk._canvas) {
+          const c = mk._canvas.getContext('2d');
+          c.clearRect(0, 0, mk._canvas.width, mk._canvas.height);
+        }
+        schedule();
+        render();
+      };
       body.appendChild(clr);
     }
 
