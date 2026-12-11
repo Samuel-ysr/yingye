@@ -1,0 +1,63 @@
+name: build-android
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "release tag"
+        required: true
+        default: "v1.1.4"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: Copy web assets (same as iOS)
+        run: |
+          mkdir -p android/app/src/main/assets/www
+          cp ios/Yingye/www/index.html android/app/src/main/assets/www/
+          cp ios/Yingye/www/bundle.js android/app/src/main/assets/www/
+          cp ios/Yingye/www/engine.js android/app/src/main/assets/www/
+          cp ios/Yingye/www/app.js android/app/src/main/assets/www/
+          ls -lh android/app/src/main/assets/www
+
+      - name: Build APK
+        run: |
+          cd android
+          gradle assembleRelease --no-daemon
+
+      - name: Sign APK
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          cd android/app/build/outputs/apk/release
+          keytool -genkeypair -v -keystore ../../../../keystore.jks \
+            -alias yingye -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass yingye123 -keypass yingye123 \
+            -dname "CN=Yingye, OU=App, O=Yingye, L=CN, S=CN, C=CN" >/dev/null 2>&1
+          $BT/zipalign -f 4 app-release-unsigned.apk aligned.apk
+          $BT/apksigner sign --ks ../../../../keystore.jks \
+            --ks-pass pass:yingye123 --out ../../../../yingye-android.apk aligned.apk
+          $BT/apksigner verify ../../../../yingye-android.apk
+          ls -lh ../../../../yingye-android.apk
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: android/yingye-android.apk
+          fail_on_unmatched_files: true

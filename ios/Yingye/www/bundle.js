@@ -1081,6 +1081,7 @@ function brushBind() {
 $('file').onchange = (e) => loadFile(e.target.files[0]);
 
 const nativeBridge = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.yingye) || null;
+const androidBridge = window.yingyeNative || null;
 const nativeCbs = {};
 window.__nativeResult = function (id, payload) {
   const cb = nativeCbs[id];
@@ -1124,8 +1125,18 @@ async function loadFile(file) {
   }
 
   let bmp;
-  try { bmp = await createImageBitmap(source); }
-  catch (err) { alert('这个格式解不开：' + file.name); return; }
+  try {
+    bmp = await createImageBitmap(source);
+  } catch (err) {
+    if (androidBridge) {
+      try {
+        const b64 = await fileToBase64(file);
+        const url = androidBridge.decodeImage(b64);
+        if (url) bmp = await createImageBitmap(await (await fetch(url)).blob());
+      } catch (e2) {}
+    }
+    if (!bmp) { alert('这个格式解不开：' + file.name); return; }
+  }
 
   imgCanvas = document.createElement('canvas');
   const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
@@ -2098,6 +2109,13 @@ async function doExport(kind) {
   const mime = kind === 'png' ? 'image/png' : 'image/jpeg';
   const dataUrl = cv.toDataURL(mime, EXPORT.quality / 100);
   const b64 = dataUrl.split(',')[1];
+
+  if (androidBridge) {
+    const ok = androidBridge.saveImage(b64, mime);
+    const tip = $('exportTip');
+    if (tip) tip.textContent = ok ? '已保存到相册' : '保存失败，请检查相册权限';
+    return;
+  }
 
   if (nativeBridge) {
     let original = '';
