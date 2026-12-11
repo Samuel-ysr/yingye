@@ -133,7 +133,7 @@ function applyLutPixel(lut, r, g, b) {
 }
 
 /* ---------- 蒙版权重 ---------- */
-function maskWeight(mask, x, y, w, h) {
+function maskWeight(mask, x, y, w, h, px) {
   const g = mask.geo || {};
   if (mask.type === 'linear') {
     const ang = (Number(g.angle || 0) * Math.PI) / 180;
@@ -149,6 +149,20 @@ function maskWeight(mask, x, y, w, h) {
     const d = Math.sqrt(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2);
     const feather = Number(g.feather ?? 0.4);
     return Math.min(1, Math.max(0, (1 - d) / Math.max(feather, 0.02)));
+  }
+  if (mask.type === 'sky') {
+    // 天空：上方 + 偏蓝/偏亮
+    const ny = y / h;
+    const top = Math.min(1, Math.max(0, (0.62 - ny) / 0.42));
+    let support = 0.5;
+    if (px) {
+      const r = px[0] / 255, g = px[1] / 255, b = px[2] / 255;
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const blueness = Math.max(0, (b - r) * 3);
+      const bright = Math.max(0, (lum - 0.35) * 2.5);
+      support = Math.min(1, 0.35 + blueness * 0.8 + bright * 0.5);
+    }
+    return Math.min(1, Math.max(0, top * support));
   }
   if (mask.type === 'brush') {
     const alpha = mask.alpha || buildBrushAlpha(mask);
@@ -453,9 +467,9 @@ function processImage(src, w, h, p) {
 
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const wt = maskWeight(mask, x, y, w, h);
-          if (wt <= 0.002) continue;
           const o = (y * w + x) * 4;
+          const wt = maskWeight(mask, x, y, w, h, [out[o], out[o + 1], out[o + 2]]);
+          if (wt <= 0.002) continue;
           let r = out[o] / 255, g = out[o + 1] / 255, b = out[o + 2] / 255;
           let nr = r, ng = g, nb = b;
 
@@ -840,6 +854,12 @@ function drawMaskOverlay(ctx) {
     ctx.fill();
     ctx.globalAlpha = 1;
     ctx.stroke();
+  } else if (mk.type === 'sky') {
+    const g = ctx.createLinearGradient(0, 0, 0, previewH * 0.62);
+    g.addColorStop(0, 'rgba(120,180,255,.30)');
+    g.addColorStop(1, 'rgba(120,180,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, previewW, previewH * 0.62);
   } else if (mk.type === 'brush') {
     const pts = (mk.brush && mk.brush.points) || [];
     if (pts.length) {
@@ -1140,7 +1160,8 @@ function renderPanel() {
     P.masks.forEach((mk, i) => {
       const c = document.createElement('div');
       c.className = 'mchip2' + (activeMask === i ? ' on' : '');
-      const nm = mk.type === 'linear' ? '线性' : mk.type === 'radial' ? '径向' : '画笔';
+      const nm = mk.type === 'linear' ? '线性' : mk.type === 'radial' ? '径向'
+                : mk.type === 'sky' ? '天空' : '画笔';
       c.textContent = nm + ' ' + (i + 1);
       c.onclick = () => { activeMask = i; renderPanel(); schedule(); };
       chips.appendChild(c);
@@ -1149,7 +1170,7 @@ function renderPanel() {
 
     const grid = document.createElement('div');
     grid.className = 'mgrid';
-    [['linear','+ 线性'],['radial','+ 径向'],['brush','+ 画笔']].forEach(([t,n]) => {
+    [['linear','+ 线性'],['radial','+ 径向'],['sky','+ 天空'],['brush','+ 画笔']].forEach(([t,n]) => {
       const b = document.createElement('button');
       b.className = 'mbtn2';
       b.textContent = n;
@@ -1363,6 +1384,41 @@ const AI_RULES = [
   [/暖|黄昏/, 'warm'], [/冷|蓝/, 'cool'],
 ];
 
+
+/* 把 AI 返回的 params / masks 落到引擎参数里 */
+function applyAiResult(r) {
+  let changed = 0;
+  if (r.params) {
+    Object.entries(r.params).forEach(([k, v]) => {
+      if (typeof P[k] === 'number' && typeof v === 'number') { P[k] = v; changed++; }
+    });
+  }
+  const masks = Array.isArray(r.masks) ? r.masks : [];
+  masks.forEach(m => {
+    if (!m || !m.type) return;
+    const geo = Object.assign({}, m.geo || {});
+    if (m.type === 'linear') {
+      if (geo.angle === undefined) geo.angle = 0;
+      if (geo.y === undefined) geo.y = 0.5;
+      if (geo.x === undefined) geo.x = 0.5;
+    } else if (m.type === 'radial') {
+      geo.x = geo.x === undefined ? 0.5 : geo.x;
+      geo.y = geo.y === undefined ? 0.5 : geo.y;
+      geo.rx = geo.rx === undefined ? 0.25 : geo.rx;
+      geo.ry = geo.ry === undefined ? 0.25 : geo.ry;
+      geo.feather = geo.feather === undefined ? 0.5 : geo.feather;
+    }
+    const params = {};
+    Object.entries(m.params || {}).forEach(([k, v]) => {
+      if (typeof v === 'number') params[k] = v;
+    });
+    P.masks.push({ type: m.type, geo, params, brushOn: false });
+    activeMask = P.masks.length - 1;
+    changed++;
+  });
+  return changed ? '' : '没有可应用的参数';
+}
+
 async function aiApply(text) {
   const t = (text || '').trim();
   const tip = $('aiTip');
@@ -1370,11 +1426,9 @@ async function aiApply(text) {
   if (AI_CFG.mode === 'api' && AI_CFG.key) {
     tip.textContent = 'AI 理解中…';
     const r = await aiAsk(t);
-    if (r && r.params) {
-      Object.entries(r.params).forEach(([k, v]) => {
-        if (typeof P[k] === 'number' && typeof v === 'number') P[k] = v;
-      });
-      tip.textContent = 'AI：' + (r.reason || '已应用');
+    if (r) {
+      const done = applyAiResult(r);
+      tip.textContent = 'AI：' + (r.reason || ('已应用' + done));
       renderPanel(); schedule(); pushHistory();
       return;
     }
@@ -1401,11 +1455,11 @@ async function aiApply(text) {
     if (h === 'warm') { P.temp = Math.min(100, P.temp + 25 * k); acted = true; }
     if (h === 'cool') { P.temp = Math.max(-100, P.temp - 25 * k); acted = true; }
     if (h === 'sky' || h === 'lower' || h === 'center') {
-      P.masks.push({
-        type: 'linear',
-        geo: h === 'sky' ? { angle: 0, x: .5, y: .15 } : { angle: 0, x: .5, y: .8 },
-        params: { exposure: h === 'sky' ? -.15 * k : .15 * k, contrast: 0, saturation: 0, temp: 0 },
-      });
+      P.masks.push(
+        h === 'sky'
+          ? { type: 'sky', geo: {}, params: { exposure: 0.08 * k, saturation: 0.06 * k, de: 0, temp: 6 * k }, brushOn: false }
+          : { type: 'linear', geo: { angle: 0, x: .5, y: h === 'lower' ? .8 : .5 }, params: { exposure: h === 'lower' ? .12 * k : 0 }, brushOn: false }
+      );
       activeMask = P.masks.length - 1;
       acted = true;
     }
@@ -1472,6 +1526,24 @@ function aiCfgBind() {
   };
 }
 
+
+const SYS_PROMPT = [
+  '你是专业照片调色助手。用户用中文描述需求，你输出 JSON，不要解释。',
+  '格式：{"params":{...},"masks":[{"type":"linear|radial|sky","geo":{...},"params":{...}}],"reason":"一句话"}',
+  'params 可用键（数值，没提到就不要写）：',
+  'exposure(-1~1), contrast(-100~100), highlights, shadows, whites, blacks,',
+  'temp(-100~100), tint, vibrance, saturation, clarity, dehaze, vignette(0~100), grain(0~100),',
+  'sharpness(0~100), denoise(0~100), face_smooth(0~100), face_slim(0~100), face_eyes(0~100),',
+  'split_teal(0~100), split_magenta(0~100), split_orange(0~100),',
+  'grade_shadow_hue(0~360), grade_shadow_sat(0~100), grade_mid_hue, grade_mid_sat, grade_high_hue, grade_high_sat,',
+  'red_hue/red_sat/red_lum 等 8 个颜色（red,orange,yellow,green,aqua,blue,purple,magenta，取值 -100~100）。',
+  'masks 只用于局部：',
+  'type=sky 表示天空（不用 geo）；type=linear 需要 geo {angle:0,y:0.5}，y=0 是画面上方；',
+  'type=radial 需要 geo {x,y,rx,ry,feather}，x/y 是 0~1 的相对位置。',
+  '每个 mask 的 params 用同样的键，表示只在该区域生效。',
+  '整张图统一调整时不要给 masks。reason 用中文简短说明。',
+].join(' ');
+
 /* 调大模型；失败返回 null */
 async function aiAsk(text) {
   if (!AI_CFG.key) return null;
@@ -1480,7 +1552,7 @@ async function aiAsk(text) {
   const body = {
     model: AI_CFG.model || 'deepseek-flash',
     messages: [
-      { role: 'system', content: '你是照片调色助手。只输出 JSON：{"params":{...},"reason":"..."}，参数只能是 exposure/contrast/highlights/shadows/whites/blacks/temp/tint/vibrance/saturation/clarity/dehaze/vignette/grain/face_smooth/face_slim/face_eyes。' },
+      { role: 'system', content: SYS_PROMPT },
       { role: 'user', content: text },
     ],
     temperature: 0.3,

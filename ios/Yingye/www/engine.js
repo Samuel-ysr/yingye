@@ -131,7 +131,7 @@ function applyLutPixel(lut, r, g, b) {
 }
 
 /* ---------- 蒙版权重 ---------- */
-function maskWeight(mask, x, y, w, h) {
+function maskWeight(mask, x, y, w, h, px) {
   const g = mask.geo || {};
   if (mask.type === 'linear') {
     const ang = (Number(g.angle || 0) * Math.PI) / 180;
@@ -147,6 +147,20 @@ function maskWeight(mask, x, y, w, h) {
     const d = Math.sqrt(((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2);
     const feather = Number(g.feather ?? 0.4);
     return Math.min(1, Math.max(0, (1 - d) / Math.max(feather, 0.02)));
+  }
+  if (mask.type === 'sky') {
+    // 天空：上方 + 偏蓝/偏亮
+    const ny = y / h;
+    const top = Math.min(1, Math.max(0, (0.62 - ny) / 0.42));
+    let support = 0.5;
+    if (px) {
+      const r = px[0] / 255, g = px[1] / 255, b = px[2] / 255;
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const blueness = Math.max(0, (b - r) * 3);
+      const bright = Math.max(0, (lum - 0.35) * 2.5);
+      support = Math.min(1, 0.35 + blueness * 0.8 + bright * 0.5);
+    }
+    return Math.min(1, Math.max(0, top * support));
   }
   if (mask.type === 'brush') {
     const alpha = mask.alpha || buildBrushAlpha(mask);
@@ -451,9 +465,9 @@ export function processImage(src, w, h, p) {
 
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-          const wt = maskWeight(mask, x, y, w, h);
-          if (wt <= 0.002) continue;
           const o = (y * w + x) * 4;
+          const wt = maskWeight(mask, x, y, w, h, [out[o], out[o + 1], out[o + 2]]);
+          if (wt <= 0.002) continue;
           let r = out[o] / 255, g = out[o + 1] / 255, b = out[o + 2] / 255;
           let nr = r, ng = g, nb = b;
 
