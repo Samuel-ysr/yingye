@@ -94,8 +94,9 @@ def main():
     for _ in range(8):
         if os.path.exists(dst):
             os.remove(dst)
+        env_direct = {k: v for k, v in ENV.items() if 'PROXY' not in k.upper()}
         subprocess.run(["curl.exe", "-s", "-L", "--max-time", "120", "--retry", "2",
-                        "-o", dst, url], cwd=ROOT, env=ENV)
+                        "-o", dst, url], cwd=ROOT, env=env_direct)
         if os.path.exists(dst) and os.path.getsize(dst) > 150000:
             break
         time.sleep(3)
