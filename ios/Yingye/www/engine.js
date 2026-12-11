@@ -498,10 +498,6 @@ export function processImage(src, w, h, p) {
     }
   }
 
-  // 11.7) 人像：磨皮 / 瘦脸 / 大眼
-  if (Number(p.face_smooth || 0) > 0.5 || Number(p.face_slim || 0) > 0.5 || Number(p.face_eyes || 0) > 0.5) {
-    portraitPass(out, w, h, p);
-  }
 
   // 12) 清晰度 / 锐化：简单的反锐化掩膜
   if (clarity !== 0 || sharpness !== 0) {

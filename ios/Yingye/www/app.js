@@ -6,7 +6,6 @@ const P = {
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
   clarity: 0, dehaze: 0, vignette: 0, grain: 0, sharpness: 0, denoise: 0,
   split_teal: 0, split_magenta: 0, split_orange: 0,
-  face_smooth: 0, face_slim: 0, face_eyes: 0,
   grade_shadow_hue: 220, grade_shadow_sat: 0,
   grade_mid_hue: 40, grade_mid_sat: 0,
   grade_high_hue: 45, grade_high_sat: 0,
@@ -34,10 +33,6 @@ const GROUPS = [
   ['细节', [
     ['sharpness','锐化',0,100,1,0],['denoise','降噪',0,100,1,0],
   ]],
-  ['人像', [
-    ['face_smooth','磨皮',0,100,1,0],['face_slim','瘦脸',0,100,1,0],
-    ['face_eyes','大眼',0,100,1,0],
-  ]],
 ];
 
 const PRESETS = {
@@ -61,7 +56,6 @@ const SWATCH = {
   clarity: ['#2e2e2e','#cfcfcf'], dehaze: ['#9aa3ad','#2b6a9c'],
   vignette: ['#cfcfcf','#101010'], grain: ['#3a3a3a','#bdbdbd'],
   sharpness: ['#3a3a3a','#e0e0e0'], denoise: ['#7a7a7a','#e6e6e6'],
-  face_smooth: ['#5a5a5a','#e8c9b5'], face_slim: ['#5a5a5a','#e8c9b5'], face_eyes: ['#5a5a5a','#cfe6ff'],
 };
 
 /* ================= 状态 ================= */
@@ -866,7 +860,6 @@ function fmt(v, d) { return (Number(v) >= 0 ? '+' : '') + Number(v).toFixed(d); 
 /* ================= AI（本地规则） ================= */
 const AI_RULES = [
   [/天空/, 'sky'], [/下半|地面|下面/, 'lower'], [/主体|中间/, 'center'],
-  [/磨皮/, 'smooth'], [/瘦脸|脸瘦|脸小/, 'slim'], [/大眼|眼睛/, 'eyes'],
   [/通透|去灰/, 'clear'], [/电影/, 'cinema'], [/日系/, 'jp'], [/黑白/, 'bw'],
   [/暖|黄昏/, 'warm'], [/冷|蓝/, 'cool'],
 ];
@@ -932,9 +925,6 @@ async function aiApply(text) {
 
   let acted = false;
   hits.forEach(h => {
-    if (h === 'smooth') { P.face_smooth = Math.min(100, P.face_smooth + 40 * k); acted = true; }
-    if (h === 'slim') { P.face_slim = Math.min(100, P.face_slim + 35 * k); acted = true; }
-    if (h === 'eyes') { P.face_eyes = Math.min(100, P.face_eyes + 30 * k); acted = true; }
     if (h === 'clear') { P.dehaze += 18 * k; P.contrast += 10 * k; acted = true; }
     if (h === 'cinema') { Object.assign(P, PRESETS['电影感']); acted = true; }
     if (h === 'jp') { Object.assign(P, PRESETS['日系清新']); acted = true; }
@@ -1020,7 +1010,7 @@ const SYS_PROMPT = [
   'params 可用键（数值，没提到就不要写）：',
   'exposure(-1~1), contrast(-100~100), highlights, shadows, whites, blacks,',
   'temp(-100~100), tint, vibrance, saturation, clarity, dehaze, vignette(0~100), grain(0~100),',
-  'sharpness(0~100), denoise(0~100), face_smooth(0~100), face_slim(0~100), face_eyes(0~100),',
+  'sharpness(0~100), denoise(0~100), ',
   'split_teal(0~100), split_magenta(0~100), split_orange(0~100),',
   'grade_shadow_hue(0~360), grade_shadow_sat(0~100), grade_mid_hue, grade_mid_sat, grade_high_hue, grade_high_sat,',
   'red_hue/red_sat/red_lum 等 8 个颜色（red,orange,yellow,green,aqua,blue,purple,magenta，取值 -100~100）。',
@@ -1067,7 +1057,6 @@ const GROUPS_KEYS = {
   color: ['temp','tint','vibrance','saturation'],
   effect: ['clarity','dehaze','vignette','grain','split_teal','split_magenta','split_orange'],
   detail: ['sharpness','denoise'],
-  portrait: ['face_smooth','face_slim','face_eyes'],
 };
 
 function groupDirty() {
@@ -1080,7 +1069,6 @@ function groupDirty() {
   out.mask = P.masks.some(mk => Object.values(mk.params || {}).some(v => Math.abs(Number(v)) > 0.001));
   const AMP = ['exposure','contrast','highlights','shadows','whites','blacks','temp','tint',
                'vibrance','saturation','clarity','dehaze','vignette','grain','sharpness','denoise',
-               'face_smooth','face_slim','face_eyes',
                'grade_shadow_sat','grade_mid_sat','grade_high_sat'];
   out.preset = AMP.some(k => Math.abs(Number(P[k] || 0)) > 0.001);
   out.grade = ['grade_shadow_sat','grade_mid_sat','grade_high_sat'].some(k => Math.abs(Number(P[k] || 0)) > 0.001);
@@ -1101,7 +1089,6 @@ function syncDots() {
     else if (t === '颜色') b.classList.toggle('hasdot', d.color);
     else if (t === '效果') b.classList.toggle('hasdot', d.effect);
     else if (t === '细节') b.classList.toggle('hasdot', d.detail);
-    else if (t === '人像') b.classList.toggle('hasdot', d.portrait);
     else if (t === '∿ 曲线') b.classList.toggle('hasdot', false);
     else if (t === '分级') b.classList.toggle('hasdot', d.grade);
     else if (t === '混色') b.classList.toggle('hasdot', d.mix);
