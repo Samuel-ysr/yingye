@@ -1082,20 +1082,78 @@ function mixOpen() {
   $('mixBox').classList.add('show');
   mixRender();
 }
+
+function shiftHue(hex, deg) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0, sat = 0;
+  if (max !== min) {
+    const d = max - min;
+    sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+    else if (max === g) h = ((b - r) / d + 2) / 6;
+    else h = ((r - g) / d + 4) / 6;
+  }
+  h = ((h * 360 + deg) % 360 + 360) % 360 / 360;
+  const hue2rgb = (p, q, t) => {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  let rr, gg, bb;
+  if (sat === 0) { rr = gg = bb = l; }
+  else {
+    const q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat;
+    const pp = 2 * l - q;
+    rr = hue2rgb(pp, q, h + 1 / 3);
+    gg = hue2rgb(pp, q, h);
+    bb = hue2rgb(pp, q, h - 1 / 3);
+  }
+  const to = (v) => Math.round(v * 255).toString(16).padStart(2, '0');
+  return '#' + to(rr) + to(gg) + to(bb);
+}
+
 function mixRender() {
   const chips = $('mixChips');
   chips.innerHTML = '';
-  MIX.forEach(([k,n,c]) => {
-    const b = document.createElement('div');
-    b.className = 'mixDot' + (MIX[0] && MM.color === k ? ' on' : '');
-    b.style.background = c;
-    b.onclick = () => { MM.color = k; mixRender(); };
-    chips.appendChild(b);
+  MIX.forEach(([k, n, c]) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'mixCol' + (MM.color === k ? ' on' : '');
+
+    const dot = document.createElement('div');
+    dot.className = 'mixDot';
+    dot.style.background = c;
+
+    const name = document.createElement('div');
+    name.className = 'mixName';
+    name.textContent = n;
+
+    wrap.appendChild(dot);
+    wrap.appendChild(name);
+    wrap.onclick = () => { MM.color = k; mixRender(); };
+    chips.appendChild(wrap);
   });
+
   const body = $('mixBody');
   body.innerHTML = '';
-  [['_hue','色相'],['_sat','饱和'],['_lum','明度']].forEach(([sf,label]) => {
-    const key = MM.color + sf;
+
+  const cur = MIX.find(x => x[0] === MM.color) || MIX[0];
+  const base = cur[2];
+
+  const rows = [
+    ['_hue', '色相', shiftHue(base, -38), shiftHue(base, 38)],
+    ['_sat', '饱和', '#7c7c86', base],
+    ['_lum', '明度', '#0b0b0d', base],
+  ];
+
+  rows.forEach(([sfx, label, c1, c2]) => {
+    const key = MM.color + sfx;
     const row = document.createElement('div');
     row.className = 'mrow';
     row.innerHTML = `<label>${label}</label>
@@ -1103,11 +1161,24 @@ function mixRender() {
       <span class="val">${P[key] || 0}</span>`;
     const inp = row.querySelector('input');
     const out = row.querySelector('.val');
-    inp.oninput = () => { P[key] = Number(inp.value); out.textContent = inp.value; schedule(); };
+    inp.style.setProperty('--c1', c1);
+    inp.style.setProperty('--c2', c2);
+    inp.oninput = () => {
+      P[key] = Number(inp.value);
+      out.textContent = inp.value;
+      syncDots();
+      schedule();
+    };
     inp.onchange = () => pushHistory();
     body.appendChild(row);
   });
+
+  const tip = document.createElement('div');
+  tip.className = 'tip';
+  tip.textContent = '只影响画面里的' + cur[1] + '色区域';
+  body.appendChild(tip);
 }
+
 const MM = { color: 'red' };
 function mixBind() {
   $('mixDone').onclick = () => {
@@ -1195,5 +1266,8 @@ if (location.hash) {
   const cat = location.hash.slice(1);
   const btn = document.querySelector('#mBar .mb[data-cat="' + cat + '"]');
   if (cat === 'export') openCat('export', null);
+  else if (cat === 'mix') mixOpen();
+  else if (cat === 'curve') curveOpen();
+  else if (cat === 'grade') gradeOpen();
   else if (btn) openCat(cat, btn);
 }

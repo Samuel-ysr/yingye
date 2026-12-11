@@ -670,6 +670,68 @@
     0% { transform: translateX(-100%); }
     100% { transform: translateX(260%); }
   }
+
+  /* ===== 混色面板（重做） ===== */
+  #mixBox {
+    background: linear-gradient(180deg, rgba(10,10,12,.55) 0%, rgba(8,8,10,.92) 55%, #070708 100%);
+    justify-content: flex-end;
+  }
+  #mixBox .oTop {
+    padding: calc(14px + var(--sai-top, 0px)) 18px 6px;
+    border-bottom: 1px solid rgba(255,255,255,.06);
+  }
+  #mixBox .oTop span { font-size: 16px; font-weight: 600; letter-spacing: .04em; }
+
+  #mixChips {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 14px 6px; padding: 16px 10px 12px;
+  }
+  .mixCol { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  .mixDot {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 2px solid transparent;
+    transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), 0 4px 12px rgba(0,0,0,.45);
+  }
+  .mixCol.on .mixDot {
+    transform: scale(1.18);
+    border-color: #fff;
+    box-shadow: 0 0 0 3px rgba(255,255,255,.18), 0 6px 18px rgba(0,0,0,.55);
+  }
+  .mixCol .mixName { font-size: 9px; color: #7d7d88; letter-spacing: .05em; }
+  .mixCol.on .mixName { color: #fff; }
+
+  #mixBody {
+    padding: 6px 18px calc(20px + var(--sai-bottom, 0px));
+  }
+  #mixBody .mrow {
+    display: flex; align-items: center; gap: 12px;
+    margin: 0 0 16px;
+  }
+  #mixBody .mrow label {
+    width: 40px; font-size: 12px; color: #8f8f9a; flex: 0 0 auto;
+  }
+  #mixBody .mrow input[type=range] {
+    flex: 1; height: 26px; -webkit-appearance: none; appearance: none;
+    background: transparent;
+  }
+  #mixBody .mrow input[type=range]::-webkit-slider-runnable-track {
+    height: 8px; border-radius: 4px;
+    background: linear-gradient(90deg, var(--c1), var(--c2));
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.12);
+  }
+  #mixBody .mrow input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%;
+    margin-top: -7px; background: #fff; border: 2px solid #101012;
+    box-shadow: 0 2px 8px rgba(0,0,0,.6);
+  }
+  #mixBody .mrow .val {
+    width: 44px; text-align: right; font-size: 12px; color: #d6d6dd;
+    font-variant-numeric: tabular-nums;
+  }
+  #mixBox .tip {
+    margin-top: 2px; font-size: 11px; color: #63636d; text-align: center;
+  }
 </style>
 </head>
 <body>
