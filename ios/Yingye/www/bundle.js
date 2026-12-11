@@ -812,16 +812,15 @@ function render() {
   drawMaskOverlay(ctx);
 }
 
-/* 叠加显示当前蒙版范围 */
+/* 叠加显示当前蒙版范围（红色） */
 function drawMaskOverlay(ctx) {
   if (M.cat !== 'mask' || activeMask < 0) return;
   const mk = P.masks[activeMask];
   if (!mk) return;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(74,144,217,.35)';
-  ctx.strokeStyle = 'rgba(120,180,255,.9)';
-  ctx.lineWidth = Math.max(2, previewW / 300);
+  ctx.strokeStyle = 'rgba(255,70,70,.85)';
+  ctx.lineWidth = Math.max(2, previewW / 260);
 
   if (mk.type === 'linear') {
     const a = (Number(mk.geo.angle || 0) * Math.PI) / 180;
@@ -830,15 +829,21 @@ function drawMaskOverlay(ctx) {
     const R = Math.max(previewW, previewH);
     const nx = -Math.sin(a), ny = Math.cos(a);
     const dx = Math.cos(a), dy = Math.sin(a);
+
+    // 羽化渐变填充（从分界线往上到 30% 处淡出）
+    const farX = cx + nx * R * 0.6, farY = cy + ny * R * 0.6;
+    const g = ctx.createLinearGradient(cx, cy, farX, farY);
+    g.addColorStop(0, 'rgba(255,60,60,.42)');
+    g.addColorStop(1, 'rgba(255,60,60,0)');
+    ctx.fillStyle = g;
     ctx.beginPath();
     ctx.moveTo(cx - dx * R, cy - dy * R);
     ctx.lineTo(cx + dx * R, cy + dy * R);
     ctx.lineTo(cx + dx * R + nx * R, cy + dy * R + ny * R);
     ctx.lineTo(cx - dx * R + nx * R, cy - dy * R + ny * R);
     ctx.closePath();
-    ctx.globalAlpha = 0.28;
     ctx.fill();
-    ctx.globalAlpha = 1;
+
     ctx.beginPath();
     ctx.moveTo(cx - dx * R, cy - dy * R);
     ctx.lineTo(cx + dx * R, cy + dy * R);
@@ -848,31 +853,36 @@ function drawMaskOverlay(ctx) {
     const cy = Number(mk.geo.y ?? 0.5) * previewH;
     const rx = Math.max(4, Number(mk.geo.rx ?? 0.25) * previewW);
     const ry = Math.max(4, Number(mk.geo.ry ?? 0.25) * previewH);
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(rx, ry));
+    g.addColorStop(0, 'rgba(255,60,60,.40)');
+    g.addColorStop(0.75, 'rgba(255,60,60,.30)');
+    g.addColorStop(1, 'rgba(255,60,60,0)');
+    ctx.fillStyle = g;
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.globalAlpha = 0.28;
     ctx.fill();
-    ctx.globalAlpha = 1;
     ctx.stroke();
   } else if (mk.type === 'sky') {
     const g = ctx.createLinearGradient(0, 0, 0, previewH * 0.62);
-    g.addColorStop(0, 'rgba(120,180,255,.30)');
-    g.addColorStop(1, 'rgba(120,180,255,0)');
+    g.addColorStop(0, 'rgba(255,60,60,.34)');
+    g.addColorStop(1, 'rgba(255,60,60,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, previewW, previewH * 0.62);
   } else if (mk.type === 'brush') {
-    const pts = (mk.brush && mk.brush.points) || [];
-    if (pts.length) {
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.fillStyle = 'rgba(120,180,255,.35)';
-      for (let i = 0; i < pts.length; i++) {
-        const [nx, ny, siz] = pts[i];
-        const r = Math.max(3, (siz || 0.06) * previewW / 2);
-        ctx.beginPath();
-        ctx.arc(nx * previewW, ny * previewH, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
+    const cv = mk._canvas;
+    if (cv) {
+      // 用笔迹画布生成红色叠加
+      const tmp = document.createElement('canvas');
+      tmp.width = cv.width;
+      tmp.height = cv.height;
+      const tctx = tmp.getContext('2d');
+      tctx.fillStyle = 'rgba(255,55,55,1)';
+      tctx.fillRect(0, 0, tmp.width, tmp.height);
+      tctx.globalCompositeOperation = 'destination-in';
+      tctx.drawImage(cv, 0, 0);
+      ctx.globalAlpha = 0.42;
+      ctx.drawImage(tmp, 0, 0, previewW, previewH);
+      ctx.globalAlpha = 1;
     }
   }
   ctx.restore();
@@ -883,7 +893,78 @@ function showMaskGuide() {
   render();
 }
 
-/* ================= 画笔绘制 ================= */
+/* ================= 画笔（画布式，连贯笔迹） ================= */
+function brushCanvasFor(mk) {
+  if (mk._canvas) return mk._canvas;
+  const scale = 512 / Math.max(1, previewW);
+  const cw = 512;
+  const ch = Math.max(64, Math.round(previewH * scale));
+  const cv = document.createElement('canvas');
+  cv.width = cw;
+  cv.height = ch;
+  mk._canvas = cv;
+  mk._cw = cw;
+  mk._ch = ch;
+  return cv;
+}
+
+function replayBrush(mk) {
+  const cv = brushCanvasFor(mk);
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const pts = (mk.brush && mk.brush.points) || [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const x = p[0] * cv.width;
+    const y = p[1] * cv.height;
+    const w = Math.max(2, (p[2] || 0.06) * cv.width);
+    if (p[3]) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0,0,0,1)';
+      ctx.beginPath();
+      ctx.arc(x, y, w / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = 'rgba(255,255,255,1)';
+      ctx.fillStyle = 'rgba(255,255,255,1)';
+      ctx.lineWidth = w;
+      if (i > 0) {
+        const q = pts[i - 1];
+        ctx.beginPath();
+        ctx.moveTo(q[0] * cv.width, q[1] * cv.height);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(x, y, w / 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  commitBrushAlpha(mk);
+}
+
+function commitBrushAlpha(mk) {
+  const cv = brushCanvasFor(mk);
+  const ctx = cv.getContext('2d');
+  const img = ctx.getImageData(0, 0, cv.width, cv.height);
+  const rows = [];
+  const stepX = 1;
+  for (let y = 0; y < cv.height; y += 2) {
+    const row = new Uint8Array(cv.width);
+    for (let x = 0; x < cv.width; x += stepX) {
+      row[x] = img.data[(y * cv.width + x) * 4 + 3];
+    }
+    rows.push(row);
+  }
+  mk.alpha = rows;
+  mk.alphaStep = 2;
+}
+
 function brushPoint(e) {
   const cv = $('view');
   const r = cv.getBoundingClientRect();
@@ -898,38 +979,85 @@ function brushPoint(e) {
 }
 
 function brushBind() {
-  const cv = $('view');
-  cv.addEventListener('pointerdown', (e) => {
+  const view = $('view');
+
+  view.addEventListener('pointerdown', (e) => {
     if (!BRUSH.on || M.cat !== 'mask' || activeMask < 0) return;
     const mk = P.masks[activeMask];
     if (!mk || mk.type !== 'brush') return;
     e.preventDefault();
     BRUSH.drawing = true;
-    mk.alpha = null;
     mk.brush.points = mk.brush.points || [];
-    mk.brush.points.push(brushPoint(e));
-    try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+    const cv = brushCanvasFor(mk);
+    const ctx = cv.getContext('2d');
+    const w = Math.max(2, (mk.brush.size || 0.06) * cv.width);
+    const pt = brushPoint(e);
+    mk.brush.points.push(pt);
+    const x = pt[0] * cv.width, y = pt[1] * cv.height;
+
+    if (mk.brush.erase) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.arc(x, y, w / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(x, y, w / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    BRUSH.last = pt;
+    try { view.setPointerCapture(e.pointerId); } catch (err) {}
     render();
   });
-  cv.addEventListener('pointermove', (e) => {
+
+  view.addEventListener('pointermove', (e) => {
     if (!BRUSH.drawing || !BRUSH.on) return;
     const mk = P.masks[activeMask];
-    if (!mk) return;
-    mk.alpha = null;
-    mk.brush.points.push(brushPoint(e));
+    if (!mk || !BRUSH.last) return;
+    const pt = brushPoint(e);
+    const cv = brushCanvasFor(mk);
+    const ctx = cv.getContext('2d');
+    const w = Math.max(2, (pt[2] || 0.06) * cv.width);
+    const x0 = BRUSH.last[0] * cv.width, y0 = BRUSH.last[1] * cv.height;
+    const x1 = pt[0] * cv.width, y1 = pt[1] * cv.height;
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = w;
+    if (mk.brush.erase) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.strokeStyle = 'rgba(255,255,255,1)';
+    }
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+
+    mk.brush.points.push(pt);
+    BRUSH.last = pt;
     render();
   });
+
   const stop = () => {
     if (!BRUSH.drawing) return;
     BRUSH.drawing = false;
+    BRUSH.last = null;
     const mk = P.masks[activeMask];
-    if (mk) mk.alpha = buildBrushAlpha(mk);
+    if (mk) commitBrushAlpha(mk);
     schedule();
     pushHistory();
   };
-  cv.addEventListener('pointerup', stop);
-  cv.addEventListener('pointercancel', stop);
-  cv.addEventListener('pointerleave', stop);
+  view.addEventListener('pointerup', stop);
+  view.addEventListener('pointercancel', stop);
+  view.addEventListener('pointerleave', stop);
 }
 
 /* ================= 载入图片 ================= */
