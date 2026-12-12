@@ -770,6 +770,23 @@
 
   /* 曲线面板同样更透 */
   #curveBox .oBottom { background: rgba(8,8,10,.55); }
+
+  /* 面板可上下拖拽 */
+  #mSheet { display: flex; flex-direction: column; }
+  #mSheet.dragging { transition: none; }
+  #mSheet .handle {
+    width: 100% !important; height: 22px !important;
+    background: transparent !important; margin: 0 !important; display: flex; align-items: center; justify-content: center;
+    cursor: grab; touch-action: none;
+  }
+  #mSheet .handle::after {
+    content: ''; width: 38px; height: 4px; border-radius: 2px;
+    background: rgba(255,255,255,.35);
+  }
+  #mSheet .handle:active { cursor: grabbing; }
+
+  /* 编辑面板：三行以内完整显示，不裁切 */
+  #mSheet.three #sheetBody { overflow-y: auto; -webkit-overflow-scrolling: touch; }
 </style>
 </head>
 <body>

@@ -530,6 +530,12 @@ function openCat(cat, btn) {
   document.querySelectorAll('#mBar .mb').forEach(x => x.classList.toggle('on', !!btn && x === btn));
   $('mSheet').classList.toggle('tall', cat === 'ai' || cat === 'export');
   $('mSheet').classList.toggle('three', cat === 'edit');
+  if (cat !== 'edit') {
+    $('mSheet').style.height = '';
+    $('mSheet').style.maxHeight = '';
+    $('mSheet').dataset.userHeight = '';
+    $('sheetBody').style.maxHeight = '';
+  }
   $('mSheet').classList.add('show');
   document.body.classList.add('mobile-sheet-open');
   replayAnim();
@@ -856,14 +862,79 @@ function sliderRow(key, label, min, max, step, dec, target) {
 /* 只露三行，但内容少时不留空 */
 function limitRows() {
   const body = $('sheetBody');
-  if (!body) return;
-  body.style.maxHeight = '';
-  const rows = body.querySelectorAll('.mrow');
-  if (!rows.length) { body.style.maxHeight = '120px'; return; }
-  const third = rows[Math.min(2, rows.length - 1)];
-  const h = third.offsetTop + third.offsetHeight - 4;
-  const full = body.scrollHeight;
-  body.style.maxHeight = Math.min(h, full) + 'px';
+  const sheet = $('mSheet');
+  if (!body || !sheet) return;
+  if (sheet.dataset.userHeight === '1') return;
+
+  body.style.height = '';
+  body.style.maxHeight = 'none';
+  sheet.style.height = '';
+  sheet.style.maxHeight = '';
+
+  requestAnimationFrame(() => {
+    const rows = body.querySelectorAll('.mrow');
+    if (!rows.length) return;
+
+    const visible = Math.min(3, rows.length);
+    let h;
+    if (rows.length <= 3) {
+      h = body.scrollHeight + 2;
+    } else {
+      const first = rows[0];
+      const rowH = first.offsetHeight + 8;      // 行高 + 间距
+      h = visible * rowH + 2;
+    }
+    body.style.height = h + 'px';
+    body.style.maxHeight = 'none';
+    body.style.overflowY = 'auto';
+  });
+}
+
+/* 面板高度可拖拽 */
+function sheetDragBind() {
+  const sheet = $('mSheet');
+  const handle = sheet && sheet.querySelector('.handle');
+  if (!sheet || !handle || handle.dataset.drag) return;
+  handle.dataset.drag = '1';
+
+  let startY = 0, startH = 0, dragging = false;
+
+  handle.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    startY = e.clientY;
+    startH = sheet.getBoundingClientRect().height;
+    sheet.classList.add('dragging');
+    sheet.dataset.userHeight = '1';
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  });
+
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const delta = startY - e.clientY;            // 往上拉 = 正
+    const maxH = Math.round(window.innerHeight * 0.72);
+    const h = Math.min(maxH, Math.max(120, startH + delta));
+    sheet.style.height = h + 'px';
+    sheet.style.maxHeight = 'none';
+    $('sheetBody').style.maxHeight = 'none';
+  });
+
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    sheet.classList.remove('dragging');
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+
+  // 双击手柄恢复自动高度
+  handle.addEventListener('dblclick', () => {
+    sheet.style.height = '';
+    sheet.style.maxHeight = '';
+    sheet.dataset.userHeight = '';
+    $('sheetBody').style.maxHeight = '';
+    limitRows();
+  });
 }
 
 function fmt(v, d) { return (Number(v) >= 0 ? '+' : '') + Number(v).toFixed(d); }
@@ -1476,6 +1547,7 @@ curveBind();
 gradeBind();
 mixBind();
 brushBind();
+sheetDragBind();
 aiCfgBind();
 $('mHandle').onclick = () => closeSheet();
 function syncBarH() {
@@ -1492,7 +1564,10 @@ renderPanel();
 
 // 调试：用 #edit / #preset 直接打开面板
 if (location.hash) {
-  const cat = location.hash.slice(1);
+  const raw = location.hash.slice(1);
+  const parts = raw.split('-');
+  const cat = parts[0];
+  if (parts[1] !== undefined) M.sub = Number(parts[1]);
   const btn = document.querySelector('#mBar .mb[data-cat="' + cat + '"]');
   if (cat === 'export') openCat('export', null);
   else if (cat === 'mix') mixOpen();
