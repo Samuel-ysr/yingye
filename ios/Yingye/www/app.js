@@ -565,7 +565,7 @@ function replayAnim() {
 }
 
 /* ================= 面板 ================= */
-/* 面板高度可拖拽 */
+/* 面板高度可拖拽（pointer 事件挂到 document，手指移出手柄也能跟上） */
 function sheetDragBind() {
   const sheet = $('mSheet');
   const handle = sheet && sheet.querySelector('.handle');
@@ -574,35 +574,60 @@ function sheetDragBind() {
 
   let startY = 0, startH = 0, dragging = false;
 
-  handle.addEventListener('pointerdown', (e) => {
-    dragging = true;
-    startY = e.clientY;
-    startH = sheet.getBoundingClientRect().height;
-    sheet.dataset.userHeight = '1';
-    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-    e.preventDefault();
-    e.stopPropagation();
-  });
-
-  handle.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const delta = startY - e.clientY;          // 往上拖为正
+  function apply(clientY) {
+    const delta = startY - clientY;
     const maxH = Math.round(window.innerHeight * 0.72);
     const h = Math.min(maxH, Math.max(120, startH + delta));
     document.documentElement.style.setProperty('--sheet-h', h + 'px');
     document.documentElement.style.setProperty('--sheet-max', 'none');
     const body = $('sheetBody');
     if (body) { body.style.height = ''; body.style.maxHeight = 'none'; }
+  }
+
+  function begin(clientY) {
+    startY = clientY;
+    startH = sheet.getBoundingClientRect().height;
+    dragging = true;
+    sheet.dataset.userHeight = '1';
+    document.body.style.userSelect = 'none';
+  }
+
+  function finish() {
+    if (!dragging) return;
+    dragging = false;
+    document.body.style.userSelect = '';
+  }
+
+  // Pointer
+  handle.addEventListener('pointerdown', (e) => {
+    begin(e.clientY);
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
     e.preventDefault();
   });
 
-  const end = (e) => {
+  document.addEventListener('pointermove', (e) => {
     if (!dragging) return;
-    dragging = false;
-    try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
-  };
-  handle.addEventListener('pointerup', end);
-  handle.addEventListener('pointercancel', end);
+    e.preventDefault();
+    apply(e.clientY);
+  }, { passive: false });
+
+  document.addEventListener('pointerup', finish);
+  document.addEventListener('pointercancel', finish);
+
+  // 触摸兜底（部分旧 WebView）
+  handle.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    begin(e.touches[0].clientY);
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (!dragging || e.touches.length !== 1) return;
+    e.preventDefault();
+    apply(e.touches[0].clientY);
+  }, { passive: false });
+
+  document.addEventListener('touchend', finish);
+  document.addEventListener('touchcancel', finish);
 
   // 双击复位
   handle.addEventListener('dblclick', () => {
