@@ -555,7 +555,10 @@
 
 
   /* 面板高度随内容自适应 */
-  #mSheet, #mSheet.tall { height: auto !important; max-height: 48vh; }
+  #mSheet, #mSheet.tall {
+    height: var(--sheet-h, auto) !important;
+    max-height: var(--sheet-max, 48vh) !important;
+  }
   #sheetBody { max-height: calc(48vh - 96px); overflow-y: auto;
                -webkit-overflow-scrolling: touch; padding-bottom: 8px; }
   #mSheet .handle { margin-bottom: 2px; }
@@ -564,14 +567,14 @@
   #mSheet, #mSheet.tall {
     bottom: var(--barh, 58px) !important;
     padding-bottom: 8px !important;
-    height: auto !important;
-    max-height: calc(100vh - var(--barh, 58px) - 40px);
+    height: var(--sheet-h, auto) !important;
+    max-height: var(--sheet-max, calc(100vh - var(--barh, 58px) - 40px)) !important;
   }
   #sheetBody { max-height: calc(100vh - var(--barh, 58px) - 150px);
                overflow-y: auto; padding-bottom: 6px; }
 
   /* 编辑面板只露三条滑杆 */
-  #mSheet.three { max-height: none !important; }
+  #mSheet.three { max-height: var(--sheet-max, none) !important; }
   #mSheet.three #sheetBody { overflow-y: auto; }
 
   /* 曲线 / 分级 / 混色 入口按钮（金色胶囊，和分类标签区分） */

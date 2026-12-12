@@ -531,9 +531,10 @@ function openCat(cat, btn) {
   $('mSheet').classList.toggle('tall', cat === 'ai' || cat === 'export');
   $('mSheet').classList.toggle('three', cat === 'edit');
   if (cat !== 'edit') {
-    $('mSheet').style.height = '';
-    $('mSheet').style.maxHeight = '';
+    document.documentElement.style.removeProperty('--sheet-h');
+    document.documentElement.style.removeProperty('--sheet-max');
     $('mSheet').dataset.userHeight = '';
+    $('sheetBody').style.height = '';
     $('sheetBody').style.maxHeight = '';
   }
   $('mSheet').classList.add('show');
@@ -564,6 +565,56 @@ function replayAnim() {
 }
 
 /* ================= 面板 ================= */
+/* 面板高度可拖拽 */
+function sheetDragBind() {
+  const sheet = $('mSheet');
+  const handle = sheet && sheet.querySelector('.handle');
+  if (!sheet || !handle || handle.dataset.drag) return;
+  handle.dataset.drag = '1';
+
+  let startY = 0, startH = 0, dragging = false;
+
+  handle.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    startY = e.clientY;
+    startH = sheet.getBoundingClientRect().height;
+    sheet.dataset.userHeight = '1';
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+    e.stopPropagation();
+  });
+
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const delta = startY - e.clientY;          // 往上拖为正
+    const maxH = Math.round(window.innerHeight * 0.72);
+    const h = Math.min(maxH, Math.max(120, startH + delta));
+    document.documentElement.style.setProperty('--sheet-h', h + 'px');
+    document.documentElement.style.setProperty('--sheet-max', 'none');
+    const body = $('sheetBody');
+    if (body) { body.style.height = ''; body.style.maxHeight = 'none'; }
+    e.preventDefault();
+  });
+
+  const end = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    try { handle.releasePointerCapture(e.pointerId); } catch (err) {}
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+
+  // 双击复位
+  handle.addEventListener('dblclick', () => {
+    document.documentElement.style.removeProperty('--sheet-h');
+    document.documentElement.style.removeProperty('--sheet-max');
+    sheet.dataset.userHeight = '';
+    const body = $('sheetBody');
+    if (body) { body.style.height = ''; body.style.maxHeight = ''; }
+    limitRows();
+  });
+}
+
 function renderPanel() {
   setTimeout(syncDots, 0);
   const subbar = $('subBar');
@@ -890,52 +941,7 @@ function limitRows() {
   });
 }
 
-/* 面板高度可拖拽 */
-function sheetDragBind() {
-  const sheet = $('mSheet');
-  const handle = sheet && sheet.querySelector('.handle');
-  if (!sheet || !handle || handle.dataset.drag) return;
-  handle.dataset.drag = '1';
 
-  let startY = 0, startH = 0, dragging = false;
-
-  handle.addEventListener('pointerdown', (e) => {
-    dragging = true;
-    startY = e.clientY;
-    startH = sheet.getBoundingClientRect().height;
-    sheet.classList.add('dragging');
-    sheet.dataset.userHeight = '1';
-    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-    e.preventDefault();
-  });
-
-  handle.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const delta = startY - e.clientY;            // 往上拉 = 正
-    const maxH = Math.round(window.innerHeight * 0.72);
-    const h = Math.min(maxH, Math.max(120, startH + delta));
-    sheet.style.height = h + 'px';
-    sheet.style.maxHeight = 'none';
-    $('sheetBody').style.maxHeight = 'none';
-  });
-
-  const end = () => {
-    if (!dragging) return;
-    dragging = false;
-    sheet.classList.remove('dragging');
-  };
-  handle.addEventListener('pointerup', end);
-  handle.addEventListener('pointercancel', end);
-
-  // 双击手柄恢复自动高度
-  handle.addEventListener('dblclick', () => {
-    sheet.style.height = '';
-    sheet.style.maxHeight = '';
-    sheet.dataset.userHeight = '';
-    $('sheetBody').style.maxHeight = '';
-    limitRows();
-  });
-}
 
 function fmt(v, d) { return (Number(v) >= 0 ? '+' : '') + Number(v).toFixed(d); }
 
