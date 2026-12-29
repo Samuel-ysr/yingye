@@ -19,18 +19,21 @@ Java_com_samuel_yingye_RawDecoder_decodeRaw(JNIEnv *env, jclass, jbyteArray data
 
     LibRaw raw;
     raw.imgdata.params.use_camera_wb = 1;
-    raw.imgdata.params.output_bps = 8;
-    raw.imgdata.params.no_auto_bright = 1;
+    raw.imgdata.params.output_bps = 16;
+    raw.imgdata.params.no_auto_bright = 0;
+    raw.imgdata.params.highlight = 2;
+    raw.imgdata.params.output_color = 1;
     raw.imgdata.params.user_qual = 3;
 
     int ret = raw.open_buffer((void *) buf, (size_t) len);
-    env->ReleaseByteArrayElements(data, buf, JNI_ABORT);
     if (ret != LIBRAW_SUCCESS) {
+        env->ReleaseByteArrayElements(data, buf, JNI_ABORT);
         LOGE("open_buffer failed: %d", ret);
         return nullptr;
     }
 
     ret = raw.unpack();
+    env->ReleaseByteArrayElements(data, buf, JNI_ABORT);
     if (ret != LIBRAW_SUCCESS) {
         LOGE("unpack failed: %d", ret);
         return nullptr;
@@ -49,44 +52,19 @@ Java_com_samuel_yingye_RawDecoder_decodeRaw(JNIEnv *env, jclass, jbyteArray data
         return nullptr;
     }
 
-    // 头部 8 字节：宽、高（小端 uint32），后面是 RGB 数据
-    size_t pixels = (size_t) img->width * img->height;
-    size_t total = 8 + pixels * 3;
-    std::vector<unsigned char> out(total);
-
-    uint32_t w = (uint32_t) img->width;
-    uint32_t h = (uint32_t) img->height;
-    memcpy(out.data(), &w, 4);
-    memcpy(out.data() + 4, &h, 4);
-
-    if (img->colors == 3 && img->bits == 8) {
-        memcpy(out.data() + 8, img->data, pixels * 3);
-    } else {
-        // 兜底：按 16 位或灰度转换
-        size_t n = (size_t) img->data_size;
-        const unsigned char *src = img->data;
-        if (img->bits == 16) {
-            const uint16_t *s16 = (const uint16_t *) src;
-            for (size_t i = 0; i < pixels; i++) {
-                out[8 + i * 3 + 0] = (unsigned char) (s16[i * img->colors + 0] >> 8);
-                out[8 + i * 3 + 1] = (unsigned char) (s16[i * img->colors + (img->colors > 1 ? 1 : 0)] >> 8);
-                out[8 + i * 3 + 2] = (unsigned char) (s16[i * img->colors + (img->colors > 2 ? 2 : 0)] >> 8);
-            }
-        } else {
-            for (size_t i = 0; i < pixels; i++) {
-                out[8 + i * 3 + 0] = src[i * img->colors];
-                out[8 + i * 3 + 1] = src[i * img->colors + (img->colors > 1 ? 1 : 0)];
-                out[8 + i * 3 + 2] = src[i * img->colors + (img->colors > 2 ? 2 : 0)];
-            }
+    // Android ABIs use little endian. Copy LibRaw RGB16 directly into Java.
+    const uint32_t dims[2] = {img->width, img->height};
+    const uint64_t size = uint64_t(img->width) * img->height * 6;
+    jbyteArray result = nullptr;
+    if (img->type == LIBRAW_IMAGE_BITMAP && img->bits == 16 && img->colors == 3 &&
+        size > 0 && size <= img->data_size && size <= INT32_MAX-8) {
+        result = env->NewByteArray(static_cast<jsize>(size+8));
+        if (result) {
+            env->SetByteArrayRegion(result, 0, 8, reinterpret_cast<const jbyte *>(dims));
+            env->SetByteArrayRegion(result, 8, static_cast<jsize>(size),
+                                    reinterpret_cast<const jbyte *>(img->data));
         }
-        (void) n;
     }
-
     LibRaw::dcraw_clear_mem(img);
-
-    jbyteArray result = env->NewByteArray((jsize) total);
-    if (result != nullptr) {
-        env->SetByteArrayRegion(result, 0, (jsize) total, (const jbyte *) out.data());
-    }
     return result;
 }

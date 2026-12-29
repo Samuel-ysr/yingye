@@ -12,8 +12,8 @@ android {
         applicationId = "com.samuel.yingye"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.1.5"
+        versionCode = 6
+        versionName = "1.2.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

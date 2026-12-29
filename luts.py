@@ -50,7 +50,7 @@ def parse_cube(text):
     if size is None or len(data) != size ** 3:
         raise ValueError("LUT 文件格式不对（大小或数据量不匹配）")
 
-    table = np.array(data, np.float32).reshape(size, size, size, 3)
+    table = np.array(data, np.float32).reshape(size, size, size, 3).transpose(2, 1, 0, 3)  # .cube: red changes fastest
     return table, dmin, dmax
 
 
@@ -75,31 +75,15 @@ def load_lut(name):
 
 
 def apply_lut(img_bgr, name, strength=1.0):
-    """img_bgr: uint8。strength 0~1
-
-    走整数索引 + 一次三线性插值：先用整数算出低角点下标和权重，
-    只在最后一步转浮点，比全程浮点快一倍左右。
-    """
+    """Trilinear interpolation in normalized RGB, preserving input depth."""
     if not name or strength <= 0:
         return img_bgr
-
     flat, n, dmin, dmax = load_lut(name)
-    identity_domain = bool(np.all(dmin == 0) and np.all(dmax == 1))
-
-    bgr = img_bgr
-    rgb8 = bgr[..., ::-1].astype(np.int32)
-
-    if identity_domain:
-        scaled = rgb8 * (n - 1)
-        lo = scaled // 255
-        frac = (scaled - lo * 255).astype(np.float32) * (1.0 / 255.0)
-    else:
-        norm = np.clip((rgb8.astype(np.float32) / 255.0 - dmin) / np.maximum(dmax - dmin, 1e-6), 0, 1)
-        coord = norm * (n - 1)
-        lo = coord.astype(np.int32)
-        frac = coord - lo
-
-    lo = np.minimum(lo, n - 1)
+    scale = 1 if img_bgr.dtype == np.float32 else np.iinfo(img_bgr.dtype).max
+    rgb = img_bgr[..., ::-1].astype(np.float32, copy=False) / scale
+    coord = np.clip((rgb-dmin) / np.maximum(dmax-dmin, 1e-6), 0, 1) * (n-1)
+    lo = np.minimum(coord.astype(np.int32), n-2)
+    frac = coord - lo.astype(np.float32)
     r0, g0, b0 = lo[..., 0], lo[..., 1], lo[..., 2]
     fr = frac[..., 0][..., None]
     fg = frac[..., 1][..., None]
@@ -112,34 +96,19 @@ def apply_lut(img_bgr, name, strength=1.0):
     def take(offset):
         return np.take(flat, base + offset, axis=0, mode="clip")
 
-    c000 = take(0)
-    c100 = take(sr)
-    c010 = take(sg)
-    c110 = take(sr + sg)
-    c001 = take(1)
-    c101 = take(sr + 1)
-    c011 = take(sg + 1)
-    c111 = take(sr + sg + 1)
+    def plane(offset):
+        a = take(offset)*(1-fr) + take(offset+sr)*fr
+        b = take(offset+sg)*(1-fr) + take(offset+sr+sg)*fr
+        return a*(1-fg) + b*fg
 
-    c00 = c000 + (c100 - c000) * fr
-    c10 = c010 + (c110 - c010) * fr
-    c01 = c001 + (c101 - c001) * fr
-    c11 = c011 + (c111 - c011) * fr
-
-    c0 = c00 + (c10 - c00) * fg
-    c1 = c01 + (c11 - c01) * fg
-
-    out_rgb = c0 + (c1 - c0) * fb
-
-    if strength < 1.0:
-        orig = rgb8.astype(np.float32) * (1.0 / 255.0)
-        out_rgb = orig + (out_rgb - orig) * strength
-
-    out_bgr = np.clip(out_rgb, 0, 1)[..., ::-1] * 255.0
-    return out_bgr.astype(np.uint8)
+    out = plane(0)*(1-fb) + plane(1)*fb
+    if strength < 1:
+        out = rgb + (out-rgb)*strength
+    out = np.clip(out, 0, 1)[..., ::-1]
+    return out if scale == 1 else np.rint(out * scale).astype(img_bgr.dtype)
 
 
-# ---------------- 内置程序化 LUT ----------------
+# Built-in looks
 def _build(fn, size=33):
     grid = np.linspace(0, 1, size, dtype=np.float32)
     r, g, b = np.meshgrid(grid, grid, grid, indexing="ij")

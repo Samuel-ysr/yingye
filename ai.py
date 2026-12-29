@@ -1,7 +1,6 @@
 """大模型把「人话」翻译成调色参数。
 
-用法：在 D:\\dsh\\landscape\\key.txt 里放一行 DeepSeek API key，
-或者设置环境变量 DEEPSEEK_API_KEY。没有 key 时自动回退到规则解析（nl.py）。
+请在 AI 设置中保存密钥，或为 DeepSeek 设置 DEEPSEEK_API_KEY。
 
 接口走 DeepSeek 的 OpenAI 兼容格式：
 POST https://api.deepseek.com/chat/completions
@@ -67,27 +66,136 @@ def _file_key():
     return ""
 
 
+from pathlib import Path
+from urllib.parse import urlsplit
+import sys
+import threading
+import urllib.error
+
+_LOCK = threading.RLock()
+_LEGACY = Path(SETTINGS_PATH)
+_CONF = (Path(os.environ.get("LOCALAPPDATA") or Path.home()) if sys.platform == "win32"
+         else Path.home() / "Library/Application Support" if sys.platform == "darwin"
+         else Path.home() / ".config") / "Yingye" / "ai_settings.json"
+
+
+def _vault():
+    if sys.platform == "win32":
+        from keyring.backends.Windows import WinVaultKeyring
+        return WinVaultKeyring()
+    if sys.platform == "darwin":
+        from keyring.backends.macOS import Keyring
+        return Keyring()
+    raise RuntimeError("系统凭据库不可用")
+
+
+def _base(value):
+    value = value.strip().rstrip("/")
+    u = urlsplit(value)
+    if (not u.hostname or u.username is not None or u.query or u.fragment or
+            any(c.isspace() or c == chr(92) for c in value) or
+            not (u.scheme == "https" or (u.scheme == "http" and
+                 u.hostname in ("localhost", "127.0.0.1", "::1")))):
+        raise ValueError("请使用 HTTPS 接口或本机回环地址")
+    return value
+
+
+def _write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8")
+    temp.replace(path)
+
+
 def load_settings():
-    st = dict(DEFAULT_SETTINGS)
-    if os.path.exists(SETTINGS_PATH):
-        try:
-            with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
-                st.update(json.load(fh))
-        except Exception:
-            pass
-    if not st.get("key"):
-        st["key"] = _file_key()
-    return st
+    with _LOCK:
+        st = dict(DEFAULT_SETTINGS)
+        path = _CONF if _CONF.exists() else _LEGACY
+        if path.exists():
+            st.update(json.loads(path.read_text("utf8")))
+        st["source"] = "legacy" if st.get("key") else ""
+        if st.get("vault"):
+            try:
+                record = json.loads(_vault().get_password("Yingye", "api") or "{}")
+                if record.get("base_url") == st["base_url"]:
+                    st["key"] = record.get("key", "")
+                    st["source"] = "vault"
+            except Exception:
+                st["source"] = "locked"
+        elif not st["key"] and not st.get("disabled") and st["base_url"].rstrip("/") == DEFAULT_SETTINGS["base_url"]:
+            st["key"] = _file_key()
+            if st["key"]:
+                st["source"] = "external"
+        return st
 
 
-def save_settings(patch):
-    st = load_settings()
-    for k in ("mode", "base_url", "model", "key"):
-        if k in patch and patch[k] is not None:
-            st[k] = str(patch[k]).strip()
-    with open(SETTINGS_PATH, "w", encoding="utf-8") as fh:
-        json.dump(st, fh, ensure_ascii=False, indent=2)
-    return st
+def configure(patch, action):
+    if action not in ("save", "test", "delete"):
+        raise ValueError("未知操作")
+    with _LOCK:
+        old = load_settings()
+        delete = action == "delete"
+        base = old["base_url"] if delete else _base(patch.get("base_url", old["base_url"]))
+        key = "" if delete else patch.get("key", "").strip()
+        if not delete and not key:
+            if old["source"] == "locked":
+                raise ValueError("无法打开系统凭据库")
+            if old["key"] and base != old["base_url"].rstrip("/"):
+                raise ValueError("更换接口请重新输入密钥或先删除旧密钥")
+            key = old["key"]
+        mode = "rules" if delete else patch.get("mode", old["mode"])
+        model = (old["model"] if delete else patch.get("model", old["model"])).strip()
+        if not delete and (mode not in ("rules", "api") or not model):
+            raise ValueError("请填写模型名")
+        if (mode == "api" or action == "test") and not key:
+            raise ValueError("请输入 API Key")
+        if action == "test":
+            return _test(base, model, key)
+        external = old["source"] == "external" and not patch.get("key") and not delete
+        stored = bool(key) and not external
+        if stored and (old["source"] != "vault" or key != old["key"] or base != old["base_url"]):
+            vault = _vault()
+            record = json.dumps({"base_url": base, "key": key})
+            vault.set_password("Yingye", "api", record)
+            if vault.get_password("Yingye", "api") != record:
+                raise RuntimeError("凭据验证失败")
+        elif delete and old.get("vault"):
+            vault = _vault()
+            if vault.get_password("Yingye", "api"):
+                vault.delete_password("Yingye", "api")
+        _write(_CONF, dict(mode=mode, base_url=base, model=model, vault=stored,
+                           disabled=delete or (old.get("disabled", False) and not key)))
+        if _LEGACY.exists() and _LEGACY != _CONF:
+            legacy = json.loads(_LEGACY.read_text("utf8"))
+            if legacy.get("key") and (delete or legacy["key"] == old.get("key")):
+                legacy.pop("key")
+                _write(_LEGACY, legacy)
+        return "已删除应用密钥，外部密钥已停用" if delete else "设置已保存"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+_open = urllib.request.build_opener(_NoRedirect()).open
+
+
+def _test(base, model, key):
+    body = dict(model=model, messages=[{"role": "user", "content": "Reply OK"}], max_tokens=32)
+    req = urllib.request.Request(base + "/chat/completions", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+    try:
+        with _open(req, timeout=15) as resp:
+            data = json.loads(resp.read())
+        if not data.get("choices"):
+            raise ValueError()
+    except urllib.error.HTTPError as e:
+        raise ValueError({401:"密钥无效",403:"无访问权限",402:"余额不足",404:"接口或模型不存在",
+                          429:"请求过于频繁或额度不足"}.get(e.code, f"请求失败 HTTP {e.code}")) from None
+    except Exception:
+        raise ValueError("连接超时、网络异常或响应格式不兼容") from None
+    return "连接成功 · " + model
 
 
 def _load_key():
@@ -106,6 +214,8 @@ def available():
 def ask(text, timeout=25):
     """返回 (params, reason)。失败抛异常。"""
     st = load_settings()
+    if st.get("mode") != "api":
+        raise RuntimeError("已选择离线模式")
     key = st.get("key", "").strip()
     if not key:
         raise RuntimeError("还没有配置 API key")
@@ -120,7 +230,7 @@ def ask(text, timeout=25):
         "max_tokens": 800,
         "response_format": {"type": "json_object"},
     }
-    base = (st.get("base_url") or "https://api.deepseek.com").rstrip("/")
+    base = _base(st["base_url"])
     url = base + "/chat/completions"
     req = urllib.request.Request(
         url,
@@ -130,7 +240,7 @@ def ask(text, timeout=25):
             "Authorization": "Bearer " + key,
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
 
     content = data["choices"][0]["message"]["content"]
@@ -211,6 +321,8 @@ MASK_PROMPT = """你是修图软件的区域判断器。用户会说一句话，
 
 def mask_from_llm(text):
     st = load_settings()
+    if st.get("mode") != "api":
+        raise RuntimeError("已选择离线模式")
     key = st.get("key", "").strip()
     if not key:
         raise RuntimeError("no key")
@@ -224,14 +336,14 @@ def mask_from_llm(text):
         "max_tokens": 300,
         "response_format": {"type": "json_object"},
     }
-    base = (st.get("base_url") or "https://api.deepseek.com").rstrip("/")
+    base = _base(st["base_url"])
     url = base + "/chat/completions"
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + key},
     )
-    with urllib.request.urlopen(req, timeout=25) as resp:
+    with _open(req, timeout=25) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     obj = json.loads(data["choices"][0]["message"]["content"])
 
@@ -252,7 +364,7 @@ REGION_WORDS = ("天空", "云", "晚霞", "地面", "草地", "前景", "下半
                 "中央", "焦点", "暗部", "阴影", "亮部", "高光", "灯光")
 
 
-def analyze(text):
+def analyze(text, local_only=False):
     """一句话 → 修图方案。
 
     提到具体区域就建蒙版，否则直接给全局参数。
@@ -265,7 +377,7 @@ def analyze(text):
     has_region = any(w in s for w in REGION_WORDS)
 
     # 有大模型 key 时，先用它理解（能处理「像宫崎骏那种夏天」这类自由描述）
-    if available():
+    if not local_only and available():
         try:
             if has_region:
                 r = mask_from_llm(s)
@@ -307,3 +419,31 @@ def analyze(text):
         "reason": "全局调整：" + ("、".join(hits) if hits else "没识别到关键词"),
         "hits": hits,
     }
+
+def coach(payload):
+    """Only send the reviewed endpoint the two messages from this turn."""
+    st = load_settings()
+    if st["mode"] != "api" or not st["key"]:
+        raise ValueError("请在 AI 设置中接入模型并配置密钥")
+    if any(st[k] != payload.get(k) for k in ("base_url", "model")):
+        raise ValueError("模型设置已变更，请重新确认")
+    messages = payload.get("messages", [])
+    if len(messages) != 2 or [m.get("role") for m in messages] != ["system", "user"]:
+        raise ValueError("对话格式错误")
+    content = messages[1]["content"]
+    if isinstance(content, list):
+        if len(content) != 2 or content[1].get("type") != "image_url":
+            raise ValueError("预览图格式错误")
+        url = content[1]["image_url"]["url"]
+        if not url.startswith("data:image/jpeg;base64,") or len(url) > 700000:
+            raise ValueError("请仅使用小尺寸 JPEG 预览")
+    body = dict(model=st["model"], messages=messages, temperature=.3)
+    request = urllib.request.Request(_base(st["base_url"]) + "/chat/completions",
+        data=json.dumps(body).encode(), headers={"Content-Type": "application/json",
+        "Authorization": "Bearer " + st["key"]})
+    try:
+        with _open(request, timeout=45) as response:
+            return json.loads(response.read())["choices"][0]["message"]["content"]
+    except urllib.error.HTTPError as exc:
+        raise ValueError({400:"请求不兼容，请检查模型是否支持图片", 401:"密钥无效",
+                          402:"余额不足", 429:"请求过于频繁"}.get(exc.code, f"请求失败 HTTP {exc.code}")) from None

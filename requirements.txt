@@ -5,3 +5,4 @@ pillow-heif==1.9.0
 rawpy==0.28.0
 pywebview==6.2.1
 pyinstaller==6.22.3
+keyring>=25,<27; sys_platform == "win32" or sys_platform == "darwin"

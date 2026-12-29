@@ -6,7 +6,7 @@ on:
       tag:
         description: "release tag"
         required: true
-        default: "v1.1.4"
+        default: "v1.2.0"
   push:
     tags:
       - "v*"
@@ -25,7 +25,9 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
 
       - name: Install NDK
         run: |

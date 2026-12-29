@@ -542,7 +542,8 @@
   #aiCfg .cTop button { padding: 7px 18px; border-radius: 999px;
                         border: 1px solid rgba(255,255,255,.5);
                         background: transparent; color: #eee; font-size: 13px; }
-  #aiCfg .cBody { padding: 0 18px calc(20px + var(--sai-bottom, 0px)); }
+  #aiCfg .cfgBtn { background:#27272e;color:#eee;border:0;border-radius:8px;padding:9px; }
+  #aiCfg .cBody { overflow:auto; padding: 0 18px calc(20px + var(--sai-bottom, 0px)); }
   #aiCfg label { display: block; font-size: 11px; color: #80808a; margin: 12px 0 6px; }
   #aiCfg input { width: 100%; padding: 11px 12px; font-size: 14px; color: #eee;
                  background: #131316; border: 1px solid #2a2a31; border-radius: 10px; }
@@ -829,10 +830,11 @@
 
 <div id="stage">
   <canvas id="view"></canvas>
-  <div id="empty">点左上角「＋ 导入」开始<br><span style="font-size:11px">本机调色 · AI 可联网增强</span></div>
+  <div id="empty"><svg class="yyMark" viewBox="0 0 68 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="62" height="47" rx="9"/><circle cx="46" cy="18" r="5"/><path d="M4 42 22 21 40 42M30 31 37 25 61 50M14 31 22 33 26 26"/></svg><div class="yyWelcome">影野 · 风景调色</div><button id="yyStart">选择照片</button><span>也可拖入照片 · 在本机处理</span></div>
 </div>
 
 <div id="mBar">
+  <button class="yyLaunch" type="button"><span>▥</span>工作台</button>
   <button class="mb" data-cat="preset"><span class="ic">◐</span>预设</button>
   <button class="mb" data-cat="edit"><span class="ic">☰</span>编辑</button>
   <button class="mb" data-cat="mask"><span class="ic">◑</span>蒙版</button>
@@ -846,7 +848,7 @@
 </div>
 
 <div id="aiCfg">
-  <div class="cTop"><span>AI 设置</span><button id="aiCfgDone">完成</button></div>
+  <div class="cTop"><span>AI 设置</span><button id="aiCancel">取消</button><button id="aiCfgDone">完成</button></div>
   <div class="cBody">
     <label>理解方式</label>
     <div class="seg">
@@ -860,7 +862,12 @@
       <input id="aiModel" placeholder="deepseek-flash" spellcheck="false">
       <label>API Key</label>
       <input id="aiKey" type="password" placeholder="sk-..." spellcheck="false">
-      <div class="hint">Key 只存在这台手机上</div>
+      <div class="hint" id="aiKeyHint"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">
+      <button class="cfgBtn" id="aiFlash">Flash</button><button class="cfgBtn" id="aiPro">Pro</button>
+      <button class="cfgBtn" id="aiTest">测试连接</button>
+      <button class="cfgBtn" id="aiDelete" style="color:#ff8585">删除密钥</button></div>
+      <div style="font-size:12px;color:#aaa">快选会切换到 DeepSeek。测试仅发送短文本，可能产生少量费用。</div>
     </div>
   </div>
 </div>

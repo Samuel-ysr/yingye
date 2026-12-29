@@ -108,7 +108,7 @@ def apply_smooth(img, amount):
     k = float(np.clip(amount / 100.0, 0, 1))
     try:
         u8 = (np.clip(img, 0, 1) * 255).astype(np.uint8)
-        soft = cv2.bilateralFilter(u8, 9, 40, 22).astype(np.float32) / 255.0
+        soft = cv2.bilateralFilter(img.astype(np.float32, copy=False), 9, 40/255, 22)
         mask = cv2.GaussianBlur(_skin_mask_u8(u8).astype(np.float32) / 255.0, (0, 0), 6)[..., None]
         out = img * (1 - mask * k * 0.9) + soft * (mask * k * 0.9)
         return np.clip(out, 0, 1)

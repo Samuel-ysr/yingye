@@ -6,6 +6,8 @@
 import base64
 import io
 import hashlib
+import re
+import threading
 import json
 import os
 import sys
@@ -15,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import cv2
 import numpy as np
 
-from grading import grade, DEFAULTS
+from grading import finish_detail, grade, DEFAULTS, render_context, normalized
 from nl import parse
 from luts import apply_lut, BUILTIN, LUT_DIR
 import ai as ai_mod
@@ -30,6 +32,7 @@ else:
 AI_CACHE = {}
 CACHE = {}
 CACHE_ORDER = []
+CACHE_LOCK = threading.Lock()
 OUT = os.path.join(BASE, "out")
 os.makedirs(OUT, exist_ok=True)
 
@@ -56,27 +59,43 @@ def _remember_meta(key, raw):
         pass
 
 
-def _attach_metadata(jpeg_bytes, key):
-    """把原图 EXIF（拍摄时间/机型/GPS 等）与 ICC 写进导出的 JPEG。"""
-    meta = META.get(key)
-    if not meta:
-        return jpeg_bytes
-    try:
-        from PIL import Image
-        import io as _io
-        im = Image.open(_io.BytesIO(jpeg_bytes))
-        kwargs = {}
-        if meta.get("exif"):
-            kwargs["exif"] = meta["exif"]
-        if meta.get("icc_profile"):
-            kwargs["icc_profile"] = meta["icc_profile"]
-        if not kwargs:
-            return jpeg_bytes
-        buf = _io.BytesIO()
-        im.save(buf, format="JPEG", quality="keep", **kwargs)
-        return buf.getvalue()
-    except Exception:
-        return jpeg_bytes
+def _attach_metadata(jpeg_bytes, key, keep_gps=False):
+    """给新编码的 JPEG 插入元数据段，不再次压缩像素。"""
+    meta = META.get(key, {})
+    segments = bytearray()
+
+    def append(marker, payload):
+        if len(payload) <= 65533:
+            segments.extend(bytes([255, marker]) + (len(payload) + 2).to_bytes(2, "big") + payload)
+
+    if meta.get("exif"):
+        try:
+            from PIL import Image
+            src = Image.Exif()
+            src.load(meta["exif"])
+            # 只复制拍摄信息，排除原图缩略图、方向、厂商私有字段。
+            clean = Image.Exif()
+            for tag in (271, 272, 306):
+                if tag in src:
+                    clean[tag] = src[tag]
+            details = src.get_ifd(34665) if 34665 in src else {}
+            fields = {t: details[t] for t in (33434, 33437, 34855, 36867, 36868,
+                      36881, 37380, 37385, 37386, 42036) if t in details}
+            if fields:
+                clean[34665] = fields
+            if keep_gps and 34853 in src:
+                clean[34853] = src.get_ifd(34853)
+            if clean:
+                append(225, clean.tobytes())
+        except Exception:
+            pass  # 损坏的 EXIF 不应阻止导出，也不回写原始数据。
+    icc = meta.get("icc_profile", b"")
+    count = (len(icc) + 65518) // 65519
+    if count <= 255:
+        for i in range(count):
+            append(226, b"ICC_PROFILE\0" + bytes([i + 1, count]) + icc[i*65519:(i+1)*65519])
+    return jpeg_bytes[:2] + bytes(segments) + jpeg_bytes[2:] if segments else jpeg_bytes
+
 
 PAGE = r'''<!doctype html>
 <html lang="zh-CN"><head>
@@ -242,6 +261,7 @@ PAGE = r'''<!doctype html>
               padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
               box-shadow: 0 -8px 30px rgba(0,0,0,.5); }
     #mSheet.show { display: flex; }
+    #mSheet.coach-sheet { height:min(48vh,430px); }
     #mSheetBody { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 6px; }
     #mSheet .handle { width: 36px; height: 4px; border-radius: 2px; background: #555;
                       margin: 2px auto 8px; flex: 0 0 auto; }
@@ -609,6 +629,7 @@ PAGE = r'''<!doctype html>
 <div class="top">
   <div class="brand">影野<span>.</span></div>
   <div class="file" id="filename">未选择文件</div>
+  <button class="yyLaunch" type="button">▥ 工作台</button>
   <button class="btn" id="pick">选图</button>
   <button class="btn icon" id="undo" title="撤销（Ctrl+Z）">↶</button>
   <button class="btn icon" id="redo" title="重做（Ctrl+Shift+Z）">↷</button>
@@ -618,6 +639,7 @@ PAGE = r'''<!doctype html>
 </div>
 
 <aside class="left">
+  <div class="sec"><h3>效果直方图</h3><canvas id="yyMini" width="512" height="132" title="打开工作台"></canvas></div>
   <div class="sec"><h3>预设</h3><div class="body" id="presets"></div></div>
   <div class="sec"><h3>风格 LUT</h3>
     <div class="body">
@@ -632,25 +654,23 @@ PAGE = r'''<!doctype html>
     <div class="body">
       <select id="fmt">
         <option value="png">PNG · 无损（8 位）</option>
-        <option value="tiff16">TIFF · 无损 16 位</option>
+        <option value="png16">PNG · 16 位</option>
+        <option value="tiff16">TIFF · 16 位</option>
         <option value="jpeg">JPEG · 有损</option>
         <option value="webp">WebP · 无损</option>
         <option value="webp_lossy">WebP · 有损（小体积）</option>
       </select>
+      <label style="display:block;margin-top:8px;font-size:11px" title="首次运行可能需要编译内核；不支持时自动使用 CPU"><input type="checkbox" id="gpuNoise"> OpenCL 噪声分析</label>
+      <label id="gpsRow" style="display:none;margin-top:8px"><input type="checkbox" id="keepGps"> 保留原图 GPS 位置</label>
       <div class="s" id="qualityRow" style="margin-top:8px;display:none">
-        <div class="head"><span class="name">JPEG 质量</span><span class="val" id="qv">95</span></div>
+        <div class="head"><span class="name">导出质量</span><span class="val" id="qv">95</span></div>
         <input type="range" id="quality" min="60" max="100" value="95">
       </div>
     </div>
   </div>
   <div class="sec"><h3>✦ AI 修图 <span id="aiCfgBtn" style="margin-left:auto;cursor:pointer;color:#6b6b6b;font-size:13px">⚙</span></h3>
     <div class="body">
-      <textarea id="prompt" rows="3" placeholder="说说想怎么修，例如：
-整体通透一点
-把天空调暖，下半压暗"
-        style="width:100%;padding:6px;background:#1b1b1b;border:1px solid #3a3a3a;
-               border-radius:4px;color:#dcdcdc;font-size:12px;resize:vertical;margin-bottom:6px"></textarea>
-      <button class="btn primary" id="go" style="width:100%">✦ AI 修图</button>
+      <div id="coachDesktop"></div>
       <div id="aiReason" style="color:#7c8798;font-size:10px;margin-top:6px;line-height:1.5"></div>
     </div>
   </div>
@@ -658,7 +678,7 @@ PAGE = r'''<!doctype html>
 
 <div class="canvas" id="canvas">
   <div id="canvasView" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;overflow:hidden">
-    <div class="hint">选择一张风景照开始<br>右侧调参数，左侧套预设</div>
+    <div class="hint"><svg class="yyMark" viewBox="0 0 68 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="62" height="47" rx="9"/><circle cx="46" cy="18" r="5"/><path d="M4 42 22 21 40 42M30 31 37 25 61 50M14 31 22 33 26 26"/></svg><div class="yyWelcome">影野 · 风景调色</div><button id="yyStart">选择照片</button><span>也可拖入照片 · 在本机处理</span></div>
   </div>
   <div class="zoombar" id="zoombar">
     <button id="zoomOut" title="缩小">−</button>
@@ -673,15 +693,18 @@ PAGE = r'''<!doctype html>
 <div class="film" id="film"><div class="status" id="status">就绪</div></div>
 
 <script>
+/*__PHOTO_COACH__*/
+/*__STUDIO__*/
 const $ = id => document.getElementById(id);
 let picked=null, beforeUrl=null, afterUrl=null, showingBefore=false;
+let studio, referenceLook=null, photoSeq=0;
 let imageKey=null, previewBusy=false, previewPending=false, previewTimer=null;
 const history=[];
 let histIdx = -1;
 
 const P = { exposure:0, contrast:0, highlights:0, shadows:0, whites:0, blacks:0,
             temp:0, tint:0, vibrance:0, saturation:0, clarity:0, dehaze:0,
-            vignette:0, grain:0, sharpness:0, denoise:0,
+            vignette:0, grain:0, sharpness:0, denoise:0, chromaNR:0, edgeBoost:0, lensLight:0, fadeFilm:0,
             split_teal:0, split_magenta:0, split_orange:0,
             face_smooth:0, face_slim:0, face_eyes:0, face_nose:0 };
 ['red','orange','yellow','green','aqua','blue','purple','magenta'].forEach(c=>{
@@ -699,6 +722,7 @@ const GROUPS = [
   ['效果', [['clarity','清晰度',-100,100,1,0],['dehaze','去雾',-100,100,1,0],
             ['denoise','降噪',0,100,1,0],['vignette','暗角',-100,100,1,0],
             ['grain','颗粒',0,100,1,0],['sharpness','锐化',0,100,1,0],
+            ['chromaNR','彩噪抑制',0,100,1,0],['edgeBoost','边缘锐化',0,100,1,0],['lensLight','暗角补偿',0,100,1,0],['fadeFilm','胶片褪色',0,100,1,0],
             ['split_teal','阴影·青',0,100,1,0],['split_magenta','高光·洋红',0,100,1,0],
             ['split_orange','高光·橙',0,100,1,0]]],
   ['HSL 分色', [
@@ -713,7 +737,7 @@ const GROUPS = [
   ]],
 ];
 
-const PRESETS = ['日系清新','黄昏暖调','电影感','胶片质感','天空更蓝','去灰通透','暗部提亮','黑白'];
+const PRESETS = ['暖阳负片','冷杉反转片','银盐灰阶','日系清新','黄昏暖调','电影感','胶片质感','天空更蓝','去灰通透','暗部提亮','黑白'];
 
 /* 折叠状态：存 localStorage，重开页面还记得 */
 let OPEN = JSON.parse(localStorage.getItem('panelOpen') || '{}');
@@ -823,8 +847,7 @@ function buildPanels(){
   refreshBadges();
 
   $('reset').onclick = () => {
-    Object.keys(P).forEach(k => P[k] = 0);
-    ['rgb','r','g','b'].forEach(k => { CURVES[k] = [[0, 0], [1, 1]]; });
+    clearPhotoEdits();
     buildPanels();
     schedulePreview();
   };
@@ -979,6 +1002,7 @@ fetch('/api/luts').then(r=>r.json()).then(d=>{
 
 $('fmt').onchange = () => {
   const f = $('fmt').value;
+  $('gpsRow').style.display = f === 'jpeg' ? 'block' : 'none';
   $('qualityRow').style.display = (f === 'jpeg' || f === 'webp_lossy') ? '' : 'none';
 };
 $('quality').oninput = e => { $('qv').textContent = e.target.value; };
@@ -996,11 +1020,25 @@ const b64 = buf => {
 
 $('pick').onclick = ()=> $('file').click();
 $('file').onchange = e => {
-  const f=e.target.files[0]; if(!f) return;
+  const f=e.target.files[0]; e.target.value='';
+  if(f)openPhoto(f);
+};
+function openPhoto(f){
+  studio.leave();
+  if(picked){clearPhotoEdits();buildPanels();}
+  const seq=++photoSeq;
+  if(beforeUrl) URL.revokeObjectURL(beforeUrl);
+  beforeUrl=null; $('save').disabled=true;
+  imageKey=null; afterUrl=null; history.length=0; histIdx=-1; updateHistoryButtons();
+  coach.photo(null);
   const r=new FileReader();
   r.onload=async ()=>{
+    if(seq!==photoSeq) return;
     const data=b64(r.result);
     picked={name:f.name,data};
+    $('keepGps').checked = false;
+    const mobileGps = $('mobileGps');
+    if (mobileGps) mobileGps.checked = false;
     beforeUrl=URL.createObjectURL(f);
     showImage(beforeUrl, false);
     $('filename').textContent=f.name;
@@ -1018,7 +1056,18 @@ $('file').onchange = e => {
         body:JSON.stringify({name:f.name,data})});
       const d=await res.json();
       if(!d.ok) throw new Error(d.error||'上传失败');
+      if(seq!==photoSeq) return;
       imageKey=d.key;
+      const img=new Image();
+      img.onload=()=>{
+        if(seq!==photoSeq) return;
+        coach.photo(img);studio.open(f,img,d.key);
+      };
+      img.src=d.thumbnail;
+      history.push({image:d.thumbnail,state:editState()});
+      histIdx=0;
+      updateHistoryButtons();
+      schedulePreview();
       $('status').textContent='就绪 · 原图（改动后自动预览）';
     }catch(err){ $('status').textContent='出错：'+err.message; }
   };
@@ -1030,7 +1079,7 @@ const MASKS = [];
 const MASK_SLIDERS = [
   ['exposure','曝光',-1,1,0.05,2],['contrast','对比',-100,100,1,0],
   ['highlights','高光',-100,100,1,0],['shadows','阴影',-100,100,1,0],
-  ['temp','色温',-100,100,1,0],['saturation','饱和度',-100,100,1,0],
+  ['temp','色温',-100,100,1,0],['tint','色调',-100,100,1,0],['saturation','饱和度',-100,100,1,0],
   ['clarity','清晰度',-100,100,1,0],['dehaze','去雾',-100,100,1,0],
   ['sharpness','锐化',0,100,1,0],['denoise','降噪',0,100,1,0],
 ];
@@ -1042,6 +1091,9 @@ function targetParams(){ const m = MASKS[activeMask]; if (!m || m.type === 'all'
 let activeMask = -1;        // -1 = 编辑全局参数
 let maskSeq = 1;
 
+function labelHtml(value){
+  const span=document.createElement('span');span.textContent=value;return span.innerHTML;
+}
 function maskLabel(m){
   const inv = m.invert ? '（反选）' : '';
   if (m.type === 'all') return m.name;
@@ -1188,7 +1240,7 @@ function buildMaskPanel(){
     return '<span class="mchip" data-mi="' + i + '" title="双击重命名" style="display:inline-flex;' +
       'align-items:center;gap:3px;padding:4px 8px;border-radius:999px;font-size:11px;' +
       'cursor:pointer;' + style + '">' +
-      (m.type === 'all' ? '🌐 ' : '') + (m.customName || maskLabel(m)) + '</span>';
+      (m.type === 'all' ? '🌐 ' : '') + labelHtml(m.customName || maskLabel(m)) + '</span>';
   }).join('');
 
   bar.innerHTML =
@@ -1248,7 +1300,7 @@ function buildMaskPanel(){
   const sec2 = document.createElement('div');
   sec2.id = 'maskExtraSec';
   sec2.className = 'sec';
-  sec2.innerHTML = '<h3><span class="tri">▼</span>' + (m.customName || maskLabel(m)) + ' · 范围</h3><div class="body"></div>';
+  sec2.innerHTML = '<h3><span class="tri">▼</span>' + labelHtml(m.customName || maskLabel(m)) + ' · 范围</h3><div class="body"></div>';
   const body2 = sec2.querySelector('.body');
   root.insertBefore(sec2, bar.nextSibling);
 
@@ -1325,7 +1377,7 @@ function _unusedMaskAdj(){
   }
   adj.innerHTML = '';
   const head = document.createElement('h3');
-  head.innerHTML = '<span class="tri">▼</span>' + maskLabel(m) + ' · 调整';
+  head.innerHTML = '<span class="tri">▼</span>' + labelHtml(maskLabel(m)) + ' · 调整';
   head.onclick = () => adj.classList.toggle('collapsed');
   adj.appendChild(head);
 
@@ -1982,8 +2034,28 @@ function curveCanvasSetup(){
   draw();
 }
 
+function editState(){
+  return JSON.stringify({params:P, masks:MASKS, active:activeMask, curves:CURVES, referenceLook,
+    lut:$('lut').value, strength:$('lutStrength').value});
+}
+function restoreEdit(step){
+  const data=JSON.parse(step.state);
+  referenceLook=data.referenceLook||null;
+  for(const k of Object.keys(BRUSH)) delete BRUSH[k];
+  Object.assign(P,data.params);
+  MASKS.splice(0,MASKS.length,...data.masks);
+  maskSeq=Math.max(maskSeq,...MASKS.map(m=>m.id+1));
+  activeMask=data.active;
+  Object.assign(CURVES,data.curves);
+  $('lut').value=data.lut; $('lutStrength').value=data.strength; $('lv').textContent=data.strength+'%';
+  coach.reset();
+  buildPanels(); buildMaskPanel(); overlaySync();
+  afterUrl=step.image;
+  studio.changed(); studio.refresh();
+}
 function schedulePreview(){
   if(!imageKey) return;
+  studio.changed();
   clearTimeout(previewTimer);
   previewTimer=setTimeout(requestPreview,180);
 }
@@ -1992,17 +2064,22 @@ async function requestPreview(){
   if(!imageKey) return;
   if(previewBusy){ previewPending=true; return; }
   previewBusy=true;
+  const seq=photoSeq, state=editState();
   try{
     const res=await fetch('/api/preview',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({key:imageKey,prompt:$('prompt').value,ai:!!($('aiMode') && $('aiMode').checked),params:P,curves:activeCurves(),masks:masksPayload(),
-        lut:$('lut').value,lutStrength:Number($('lutStrength').value)/100,
+      body:JSON.stringify({key:imageKey,prompt:'',ai:!!($('aiMode') && $('aiMode').checked),params:P,curves:activeCurves(),masks:masksPayload(),
+        referenceLook,gpu:$('gpuNoise').checked,lut:$('lut').value,lutStrength:Number($('lutStrength').value)/100,
         region:($('region') ? $('region').value : '')})});
     const d=await res.json();
     if(!d.ok) throw new Error(d.error||'预览失败');
-    history.splice(histIdx + 1);
-    history.push(d.image);
-    if (history.length > 30) history.shift();
-    histIdx = history.length - 1;
+    if(seq!==photoSeq || state!==editState()) return;
+    if(history[histIdx] && history[histIdx].state===state) history[histIdx].image=d.image;
+    else {
+      history.splice(histIdx + 1);
+      history.push({image:d.image,state});
+      if (history.length > 30) history.shift();
+      histIdx = history.length - 1;
+    }
     updateHistoryButtons();
     afterUrl=d.image;
     showImage(afterUrl,true);
@@ -2118,7 +2195,7 @@ function showImage(url, isAfter){
     overlayBind();
     overlaySync();
     if (img) {
-      img.onload = () => { overlaySync(); };
+      img.onload = () => { overlaySync(); if(isAfter && img===$('canvasImg')) studio.preview(img); };
       setTimeout(() => { overlaySync(); }, 60);
       setTimeout(() => { overlaySync(); }, 260);
     }
@@ -2150,7 +2227,7 @@ $('compare').onclick = ()=>{
 $('undo').onclick = ()=>{
   if (histIdx <= 0) return;
   histIdx -= 1;
-  afterUrl = history[histIdx];
+  restoreEdit(history[histIdx]);
   showImage(afterUrl, true);
   updateHistoryButtons();
   $('status').textContent = '撤销 · 第 ' + (histIdx + 1) + '/' + history.length + ' 步';
@@ -2159,7 +2236,7 @@ $('undo').onclick = ()=>{
 $('redo').onclick = ()=>{
   if (histIdx >= history.length - 1) return;
   histIdx += 1;
-  afterUrl = history[histIdx];
+  restoreEdit(history[histIdx]);
   showImage(afterUrl, true);
   updateHistoryButtons();
   $('status').textContent = '重做 · 第 ' + (histIdx + 1) + '/' + history.length + ' 步';
@@ -2182,8 +2259,8 @@ async function run(){
     const res=await fetch('/api/grade',{
       method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
-        name:picked.name, data:picked.data, prompt:$('prompt').value,
-        lut:$('lut').value, lutStrength:Number($('lutStrength').value)/100,
+        name:picked.name, data:picked.data, prompt:'',
+        referenceLook,gpu:$('gpuNoise').checked,lut:$('lut').value, lutStrength:Number($('lutStrength').value)/100,
         params:P, })
     });
     const d=await res.json();
@@ -2199,79 +2276,96 @@ async function run(){
   }
 }
 
-$('go').onclick = async () => {
-  const text = $('prompt').value.trim();
-  if (!text) { $('status').textContent = '先说一句想怎么修'; return; }
-  if (!imageKey) { $('status').textContent = '先选一张图'; return; }
-
-  $('status').textContent = 'AI 正在理解…';
-  $('aiReason').textContent = '';
-  try {
-    const res = await fetch('/api/ai-apply', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ text })
-    });
-    const d = await res.json();
-    if (!d.ok) throw new Error(d.error || '失败');
-
-    if (d.mode === 'mask') {
-      const m = {
-        id: maskSeq++,
-        type: d.type,
-        name: { linear:'线性渐变', radial:'径向', brush:'画笔', sky:'天空', luminance:'亮度范围' }[d.type] || d.type,
-        geo: d.geo || {},
-        params: d.params || {},
-        invert: false,
-        brushOn: false,
-        customName: text.slice(0, 12),
-      };
-      MASKS.push(m);
-      activeMask = MASKS.length - 1;
-      buildPanels();
-      buildMaskPanel();
-      overlaySync();
-      flashMask(activeMask);
-      $('aiReason').textContent = '已建蒙版：' + (d.reason || '');
+const coach = PhotoCoach.create({
+  state: editState,
+  recall(state){restoreEdit({state,image:afterUrl});schedulePreview();},
+  async favorite(op,params){
+    const value=params?{schema:1,state:JSON.stringify(params)}:null;
+    const res=await fetch('/api/draft',{method:'POST',headers:{'Content-Type':'application/json','X-Yingye':'draft'},
+      body:JSON.stringify({key:'favorite',op,value})});
+    const data=await res.json();
+    if(!data.ok)throw Error();
+    return data.value?JSON.parse(data.value.state):null;
+  },
+  capture: () => ({params:{...P}, masks:MASKS.slice(), active:activeMask, ids:[]}),
+  restore: base => Object.assign(P,base.params),
+  apply(base, params, layers, amount, commit){
+    Object.assign(P,params);
+    if(layers.length){
+      MASKS.splice(0,MASKS.length,...base.masks);
+      activeMask=base.active;
+      if(amount) for(const {zone,params} of layers){
+        const type={sky:'sky',lower:'linear',center:'radial'}[zone];
+        const geo=zone==='lower'?{x1:.5,y1:.35,x2:.5,y2:.85,feather:.08}:
+          zone==='center'?{cx:.5,cy:.5,rx:.32,ry:.34,feather:.08}:{feather:.05};
+        const index=MASKS.length-base.masks.length;
+        if(!base.ids[index]) base.ids[index]=maskSeq++;
+        MASKS.push({id:base.ids[index],type,geo,params,name:{sky:'天空',lower:'下半部',center:'中心'}[zone],invert:false,brushOn:false});
+        activeMask=MASKS.length-1;
+      }
     } else {
-      Object.keys(P).forEach(k => { P[k] = 0; });
-      Object.entries(d.params || {}).forEach(([k, v]) => { if (k in P) P[k] = v; });
-      activeMask = 0;
-      buildPanels();
-      buildMaskPanel();
-      overlaySync();
-      $('aiReason').textContent = d.reason || '';
+      activeMask=0;
     }
+    if(commit){buildPanels();buildMaskPanel();overlaySync();}
     schedulePreview();
-    $('status').textContent = 'AI 已应用';
-  } catch (err) {
-    $('status').textContent = 'AI 失败：' + err.message;
+  },
+  async settings(){
+    const data=await (await fetch('/api/ai-settings')).json();
+    if(!data.ok) throw Error('无法读取 AI 设置');
+    return data;
+  },
+  async ask(cfg,messages){
+    const res=await fetch('/api/coach',{method:'POST',headers:{'Content-Type':'application/json','X-Yingye':'coach'},
+      body:JSON.stringify({base_url:cfg.base_url,model:cfg.model,messages})});
+    const data=await res.json();
+    if(!data.ok) throw Error(data.error);
+    return data.content;
+  },
+  async fallback(text){
+    const res=await fetch('/api/ai-apply',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({text,localOnly:true})});
+    const d=await res.json();
+    if(!d.ok) throw Error('未识别到可用参数');
+    if(d.mode==='mask') d.zone=d.type==='sky'?'sky':d.type==='radial'?'center':'lower';
+    return d;
   }
-};
+});
+coach.mount($('coachDesktop'));
 
+let exportBusy = false;
 $('save').onclick = async ()=>{
-  if(!imageKey){ return; }
-  $('status').textContent='导出中（全尺寸无损）…';
+  if(!imageKey || exportBusy){ return; }
+  exportBusy = true;
+  const format = $('fmt').value;
+  const name = picked ? picked.name.replace(/\.[^.]+$/, '') : 'photo';
+  $('save').disabled = true;
+  $('status').textContent='正在导出全尺寸图片…';
   try{
     const res = await fetch('/api/export', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ key:imageKey, prompt:$('prompt').value, ai:!!($('aiMode') && $('aiMode').checked), params:P, curves:activeCurves(),masks:masksPayload(),
-        lut:$('lut').value, lutStrength:Number($('lutStrength').value)/100,
-        region:'all', format:$('fmt').value,
+      body: JSON.stringify({ key:imageKey, prompt:'', ai:!!($('aiMode') && $('aiMode').checked), params:P, curves:activeCurves(),masks:masksPayload(),
+        referenceLook,gpu:$('gpuNoise').checked,lut:$('lut').value, lutStrength:Number($('lutStrength').value)/100,
+        region:'all', format, keepGps:format==='jpeg' && $('keepGps').checked,
         quality:Number($('quality').value) })
     });
-    if(!res.ok) throw new Error('导出失败');
+    const type = res.headers.get('content-type') || '';
+    if(type.includes('application/json')) throw new Error((await res.json()).error || '无法生成图片');
+    if(!res.ok || !type.startsWith('image/')) throw new Error('未收到有效图片');
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a=document.createElement('a');
     a.href=url;
-    const extMap={png:'png',tiff16:'tif',jpeg:'jpg',webp:'webp',webp_lossy:'webp'};
-    const ext=extMap[$('fmt').value]||'png';
-    a.download=(picked?picked.name.replace(/\.[^.]+$/,''):'photo')+'_graded.'+ext;
+    const extMap={png:'png',png16:'png',tiff16:'tif',jpeg:'jpg',webp:'webp',webp_lossy:'webp'};
+    const ext=extMap[format]||'png';
+    a.download=name+'_graded.'+ext;
     a.click();
     setTimeout(()=>URL.revokeObjectURL(url), 4000);
-    $('status').textContent='已导出 PNG（全尺寸无损）';
+    $('status').textContent='已请求下载 '+a.download;
   }catch(err){
     $('status').textContent='导出失败：'+err.message;
+  }finally{
+    exportBusy = false;
+    $('save').disabled = !imageKey;
   }
 };
 buildPanels(); buildPresets();
@@ -2288,64 +2382,81 @@ async function aiCfgLoad(){
   return AI_CFG;
 }
 
-function aiCfgFill(){
-  const modal = $('aiCfgModal');
-  if (!modal) return;
-  const isApi = AI_CFG.mode === 'api';
-  $('aiModeRules').classList.toggle('on', !isApi);
-  $('aiModeApi').classList.toggle('on', isApi);
-  $('aiApiFields').style.display = isApi ? '' : 'none';
-  $('aiBase').value = AI_CFG.base_url || '';
-  $('aiModel').value = AI_CFG.model || '';
-  $('aiKey').value = '';
-  $('aiKeyHint').textContent = AI_CFG.has_key ? '已保存，留空则不修改' : '还没有保存 key';
-}
-
-async function aiCfgOpen(){
-  const m = $('aiCfgModal');
-  if (!m) return;
-  m.classList.add('show');
-  aiCfgFill();
-  await aiCfgLoad();
-  aiCfgFill();
+function bindSettings(prefix, modalId, doneId, mobile){
+  const field = name => $(prefix + name);
+  const modal = $(modalId);
+  if (!modal || modal.dataset.bound) return;
+  modal.dataset.bound = '1';
+  let mode;
+  function choose(value){
+    mode = value;
+    field('ModeRules').classList.toggle('on', mode !== 'api');
+    field('ModeApi').classList.toggle('on', mode === 'api');
+    field('ApiFields').style.display = mode === 'api' ? '' : 'none';
+  }
+  function close(){
+    field('Key').value = '';
+    delete field('Delete').dataset.confirm;
+    field('Delete').textContent = '删除密钥';
+    modal.classList.remove('show');
+  }
+  modal.openSettings = async () => {
+    await aiCfgLoad();
+    choose(AI_CFG.mode);
+    field('Base').value = AI_CFG.base_url;
+    field('Model').value = AI_CFG.model;
+    field('Key').value = '';
+    field('KeyHint').textContent = ({legacy:'旧明文密钥，保存后迁移到系统凭据库',
+      external:'使用环境变量或 key.txt',vault:'已存入系统凭据库，留空不修改',
+      locked:'系统凭据库不可用'})[AI_CFG.source] || '尚未配置密钥';
+    modal.classList.add('show');
+  };
+  field('ModeRules').onclick = () => choose('rules');
+  field('ModeApi').onclick = () => choose('api');
+  if (!mobile) $('aiCfgCancel').onclick = close;
+  modal.addEventListener('click', e => { if (e.target === modal) close(); });
+  for (const name of ['Flash','Pro']) field(name).onclick = () => {
+    field('Base').value = 'https://api.deepseek.com';
+    field('Model').value = name === 'Flash' ? 'deepseek-flash' : 'deepseek-v4-pro';
+  };
+  async function submit(action){
+    if (action === 'delete' && !field('Delete').dataset.confirm) {
+      const btn = field('Delete');
+      btn.dataset.confirm = '1';
+      btn.textContent = '再次点击删除并离线';
+      setTimeout(() => { delete btn.dataset.confirm; btn.textContent = '删除密钥'; }, 4000);
+      return;
+    }
+    const hint = field('KeyHint');
+    const buttons = [$(doneId), field('Test'), field('Delete')];
+    buttons.forEach(b => b.disabled = true);
+    hint.textContent = action === 'test' ? '正在测试…' : '处理中…';
+    try {
+      const res = await fetch('/api/ai-settings', {method:'POST',
+        headers:{'Content-Type':'application/json','X-Yingye':'settings'},
+        body:JSON.stringify({action, mode, base_url:field('Base').value.trim(),
+          model:field('Model').value.trim(), key:field('Key').value.trim()})});
+      const d = await res.json();
+      if (!d.ok) throw new Error(d.error);
+      hint.textContent = d.message;
+      if (action !== 'test') {
+        await aiCfgLoad();
+        coach.modeChanged();
+        close();
+        if (mobile) mRender();
+        else $('aiReason').textContent = d.message;
+      }
+    } catch (err) { hint.textContent = err.message; if(mode === 'rules') alert(err.message); }
+    finally { buttons.forEach(b => b.disabled = false); }
+  }
+  field('Test').onclick = () => submit('test');
+  field('Delete').onclick = () => submit('delete');
+  $(doneId).onclick = () => submit('save');
 }
 
 function aiCfgBind(){
-  const modal = $('aiCfgModal');
-  if (!modal) return;
-
-  const btn = $('aiCfgBtn');
-  if (btn) btn.onclick = () => aiCfgOpen();
-
-  const pick = (mode) => { AI_CFG.mode = mode; aiCfgFill(); };
-  $('aiModeRules').onclick = () => pick('rules');
-  $('aiModeApi').onclick = () => pick('api');
-  $('aiCfgCancel').onclick = () => modal.classList.remove('show');
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) modal.classList.remove('show');
-  });
-
-  $('aiCfgSave').onclick = async () => {
-    const payload = {
-      mode: AI_CFG.mode,
-      base_url: $('aiBase').value.trim(),
-      model: $('aiModel').value.trim(),
-      key: $('aiKey').value.trim(),
-    };
-    try {
-      const res = await fetch('/api/ai-settings', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify(payload)
-      });
-      const d = await res.json();
-      if (!d.ok) throw new Error(d.error || '保存失败');
-      modal.classList.remove('show');
-      $('aiReason').textContent = 'AI 设置已保存：' + (payload.mode === 'api' ? '接入 API' : '词表理解');
-      await aiCfgLoad();
-    } catch (err) {
-      $('aiKeyHint').textContent = '保存失败：' + err.message;
-    }
-  };
+  bindSettings('ai','aiCfgModal','aiCfgSave',false);
+  $('aiCfgBtn').onclick = () => $('aiCfgModal').openSettings();
 }
 
 /* ================== 手机端界面（Lightroom Mobile 风格） ================== */
@@ -2383,6 +2494,7 @@ const M_SUB_SLIDERS = {
   detail: [
     ['sharpness', '锐化', 0, 100, 1, 0],
     ['denoise', '降噪', 0, 100, 1, 0],
+    ['chromaNR','彩噪抑制',0,100,1,0],['edgeBoost','边缘锐化',0,100,1,0],['lensLight','暗角补偿',0,100,1,0],['fadeFilm','胶片褪色',0,100,1,0],
   ],
 };
 
@@ -2503,8 +2615,10 @@ function mReplay(){
 function mOpen(cat, btn){
   if (M.cat === cat) { mClose(); return; }
   M.cat = cat;
+  $('mSheet').classList.toggle('coach-sheet',cat==='ai');
   document.querySelectorAll('#mBar .mb').forEach(b => b.classList.toggle('on', !!btn && b === btn));
   $('mSheet').classList.add('show');
+  $('mSheetBody').scrollTop=0;
   document.body.classList.add('mobile-sheet-open');
   mReplay();
   mRender();
@@ -2616,7 +2730,7 @@ function mRender(){
 
     const grid = document.createElement('div');
     grid.className = 'mgrid';
-    [['png', 'PNG 无损'], ['tiff16', 'TIFF 16位'], ['jpeg', 'JPEG'],
+    [['png', 'PNG 无损'], ['png16', 'PNG 16 位'], ['tiff16', 'TIFF 16 位'], ['jpeg', 'JPEG'],
      ['webp', 'WebP 无损'], ['webp_lossy', 'WebP 有损']].forEach(([v, n]) => {
       const b = document.createElement('button');
       b.className = 'mbtn2' + ($('fmt').value === v ? ' primary' : '');
@@ -2646,6 +2760,15 @@ function mRender(){
       box.appendChild(q);
     }
 
+    if ($('fmt').value === 'jpeg') {
+      const label = document.createElement('label');
+      label.innerHTML = '<input type="checkbox"> 保留原图 GPS 位置';
+      const check = label.firstChild;
+      check.id = 'mobileGps';
+      check.checked = $('keepGps').checked;
+      check.onchange = () => { $('keepGps').checked = check.checked; };
+      box.appendChild(label);
+    }
     const go = document.createElement('button');
     go.className = 'mbtn2 primary';
     go.style.width = '100%';
@@ -2662,21 +2785,9 @@ function mRender(){
   }
 
   if (M.cat === 'ai') {
-    const ta = document.createElement('textarea');
-    ta.id = 'mAiText';
-    ta.rows = 2;
-    ta.placeholder = '说说想怎么修，比如：把天空调暖、整体通透一点、压暗下半部分';
-    ta.style.cssText = 'width:100%;padding:8px;font-size:13px;border-radius:8px;' +
-      'background:#111;border:1px solid #3a3a3a;color:#e6e6e6;resize:none;margin-bottom:8px';
-    box.appendChild(ta);
-
-    const go = document.createElement('button');
-    go.className = 'mbtn2 primary';
-    go.style.width = '100%';
-    go.style.marginTop = '6px';
-    go.textContent = '✦ 让 AI 修图';
-    go.onclick = () => mAiRun(ta.value.trim());
-    box.appendChild(go);
+    const root=document.createElement('div');
+    box.appendChild(root);
+    coach.mount(root);
 
     const cfg = document.createElement('button');
     cfg.className = 'mbtn2';
@@ -2685,12 +2796,6 @@ function mRender(){
     cfg.onclick = () => mAiCfgOpen();
     box.appendChild(cfg);
 
-    const tip = document.createElement('div');
-    tip.className = 'mh';
-    tip.id = 'mAiResult';
-    tip.textContent = '当前：' + (AI_CFG.mode === 'api' ? '接入 API' :
-      '词表理解（只懂常见说法）');
-    box.appendChild(tip);
     return;
   }
 
@@ -2799,104 +2904,8 @@ async function mAutoTone(){
 }
 
 /* ---------- 手机端：AI 修图 ---------- */
-async function mAiRun(text){
-  if (!text) { $('status').textContent = '先说一句想怎么修'; return; }
-  if (!imageKey) { $('status').textContent = '先导入一张照片'; return; }
-
-  const out = $('mAiResult');
-  if (out) out.textContent = 'AI 正在理解…';
-  $('status').textContent = 'AI 分析中…';
-
-  try {
-    const res = await fetch('/api/ai-apply', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ text })
-    });
-    const d = await res.json();
-    if (!d.ok) throw new Error(d.error || '失败');
-
-    if (d.mode === 'mask') {
-      const m = {
-        id: maskSeq++,
-        type: d.type,
-        name: ({linear:'线性渐变', radial:'径向', brush:'画笔', sky:'天空', luminance:'亮度范围'})[d.type] || d.type,
-        geo: d.geo || {},
-        params: d.params || {},
-        invert: false,
-        brushOn: false,
-        customName: text.slice(0, 12),
-      };
-      MASKS.push(m);
-      activeMask = MASKS.length - 1;
-      flashMask(activeMask);
-      if (out) out.textContent = '已建蒙版「' + m.customName + '」：' + (d.reason || '');
-      $('status').textContent = 'AI：已建蒙版并应用';
-    } else {
-      Object.keys(P).forEach(k => { P[k] = 0; });
-      Object.entries(d.params || {}).forEach(([k, v]) => { if (k in P) P[k] = v; });
-      activeMask = 0;
-      if (out) out.textContent = '全局调整：' + (d.reason || '');
-      $('status').textContent = 'AI：已应用全局调整';
-    }
-
-    mSyncDots();
-    schedulePreview();
-  } catch (err) {
-    if (out) out.textContent = '失败：' + err.message;
-    $('status').textContent = 'AI 失败：' + err.message;
-  }
-}
-
-/* ---------- 手机端：AI 设置浮层 ---------- */
-async function mAiCfgOpen(){
-  $('mAiCfg').classList.add('show');
-  mAiCfgFill();
-  await aiCfgLoad();
-  mAiCfgFill();
-}
-
-function mAiCfgFill(){
-  const isApi = AI_CFG.mode === 'api';
-  $('mAiModeRules').classList.toggle('on', !isApi);
-  $('mAiModeApi').classList.toggle('on', isApi);
-  $('mAiApiFields').style.display = isApi ? '' : 'none';
-  $('mAiBase').value = AI_CFG.base_url || '';
-  $('mAiModel').value = AI_CFG.model || '';
-  $('mAiKey').value = '';
-  $('mAiKeyHint').textContent = AI_CFG.has_key ? '已保存，留空则不修改' : '还没有保存 key';
-}
-
-function mAiCfgBind(){
-  if ($('mAiCfg').dataset.bound) return;
-  $('mAiCfg').dataset.bound = '1';
-
-  $('mAiModeRules').onclick = () => { AI_CFG.mode = 'rules'; mAiCfgFill(); };
-  $('mAiModeApi').onclick = () => { AI_CFG.mode = 'api'; mAiCfgFill(); };
-  $('mAiCfgDone').onclick = () => { $('mAiCfg').classList.remove('show'); mRender(); };
-
-  $('mAiCfg').addEventListener('click', async (e) => {
-    if (e.target !== $('mAiCfg')) return;
-    $('mAiCfg').classList.remove('show');
-  });
-
-  // 保存：完成时写回
-  const save = async () => {
-    const payload = {
-      mode: AI_CFG.mode,
-      base_url: $('mAiBase').value.trim(),
-      model: $('mAiModel').value.trim(),
-      key: $('mAiKey').value.trim(),
-    };
-    try {
-      await fetch('/api/ai-settings', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify(payload)
-      });
-      await aiCfgLoad();
-    } catch (err) {}
-  };
-  $('mAiCfgDone').addEventListener('click', save);
-}
+function mAiCfgOpen(){ $('mAiCfg').openSettings(); }
+function mAiCfgBind(){ bindSettings('mAi','mAiCfg','mAiCfgDone',true); }
 
 /* ---------- 手机端：颜色分级 ---------- */
 const MG = { zone: 'shadow', bound: false, hue: 0, sat: 0 };
@@ -3179,7 +3188,7 @@ const M_GROUPS = {
   color: ['temp','tint','vibrance','saturation'],
   effect: ['clarity','dehaze','vignette','grain','split_teal','split_magenta','split_orange',
            'grade_shadow_sat','grade_mid_sat','grade_high_sat'],
-  detail: ['sharpness','denoise'],
+  detail: ['sharpness','denoise','chromaNR','edgeBoost','lensLight','fadeFilm'],
 };
 
 function mGroupDirty(){
@@ -3438,15 +3447,53 @@ showImage = function(url, isAfter){
     $('mTitle').textContent = (n && n !== '未选择文件') ? n : '影野';
   }
   if ($('mShare')) $('mShare').disabled = !isAfter;
-  if (M.isMobile && M.cat) mRender();
+  if (M.isMobile && M.cat && M.cat !== 'ai') mRender();
 };
 
 window.addEventListener('resize', () => {
   const mobile = isMobileView();
-  if (mobile !== M.isMobile) { M.isMobile = mobile; if (mobile) mInit(); }
+  if (mobile !== M.isMobile) { M.isMobile = mobile; if (mobile) mInit(); else coach.mount($('coachDesktop')); }
 });
 
+function clearPhotoEdits(){
+  Object.keys(P).forEach(k=>P[k]=0);
+  for(const k of ['rgb','r','g','b']) CURVES[k]=[[0,0],[1,1]];
+  for(const k of Object.keys(BRUSH)) delete BRUSH[k];
+  MASKS.length=0;activeMask=-1;ensureDefaultMask();
+  referenceLook=null; $('lut').value='';$('lutStrength').value=80;$('lv').textContent='80%';
+  coach.reset();studio.refresh();
+}
 function bootInit(){
+  studio=Studio.create({
+    drop:openPhoto,fit:()=>{if(imageKey)overlaySync();},
+    look:()=>referenceLook,
+    setLook(ref){referenceLook=ref;schedulePreview();},
+    snapshot:editState,
+    restore(state){restoreEdit({state,image:afterUrl});schedulePreview();},
+    async draft(key,op,value){
+      const response=await fetch('/api/draft',{method:'POST',headers:{'Content-Type':'application/json','X-Yingye':'draft'},
+        body:JSON.stringify({key,op,value}),keepalive:op==='write' && value.state.length<20000});
+      const data=await response.json();
+      if(!data.ok)throw Error('工程存储不可用');
+      return data.value;
+    },
+    add(m){
+      ensureDefaultMask(); if(MASKS.length>8)return false;
+      MASKS.push({...m,id:maskSeq++});
+      activeMask=MASKS.length-1;buildPanels();schedulePreview();flashMask(activeMask);return true;
+    },
+    batch(include,format){
+      const settings=JSON.stringify({params:P,curves:activeCurves(),masks:include?masksPayload():[],
+        referenceLook,lut:$('lut').value,lutStrength:Number($('lutStrength').value)/100,format,quality:95});
+      return async file=>{
+        const data=b64(await file.arrayBuffer());
+        const res=await fetch('/api/batch',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({...JSON.parse(settings),name:file.name,data})});
+        if(!(res.headers.get('content-type')||'').startsWith('image/'))throw Error((await res.json()).error||'导出失败');
+        return res.blob();
+      };
+    }
+  });
   aiCfgBind();
   mInit();
   mSyncTop();
@@ -3484,6 +3531,11 @@ if (document.readyState === 'loading') {
         <label>API Key</label>
         <input id="aiKey" type="password" placeholder="sk-..." spellcheck="false">
         <div class="cfgHint" id="aiKeyHint"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">
+      <button class="cfgBtn" id="aiFlash">Flash</button><button class="cfgBtn" id="aiPro">Pro</button>
+      <button class="cfgBtn" id="aiTest">测试连接</button>
+      <button class="cfgBtn" id="aiDelete" style="color:#ff8585">删除密钥</button></div>
+      <div style="font-size:12px;color:#aaa">快选会切换到 DeepSeek。测试仅发送短文本，可能产生少量费用。</div>
       </div>
     </div>
 
@@ -3509,6 +3561,7 @@ if (document.readyState === 'loading') {
 </div>
 
 <div id="mBar">
+  <button class="yyLaunch" type="button"><span>▥</span>工作台</button>
   <button class="mb" data-cat="preset"><span class="ic">◐</span>预设</button>
   <button class="mb" data-cat="edit"><span class="ic">☰</span>编辑</button>
   <button class="mb" data-cat="mask"><span class="ic">◑</span>蒙版</button>
@@ -3543,6 +3596,11 @@ if (document.readyState === 'loading') {
         <label>API Key</label>
         <input id="mAiKey" type="password" placeholder="sk-..." spellcheck="false">
         <div class="cfgHint" id="mAiKeyHint"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">
+      <button class="cfgBtn" id="mAiFlash">Flash</button><button class="cfgBtn" id="mAiPro">Pro</button>
+      <button class="cfgBtn" id="mAiTest">测试连接</button>
+      <button class="cfgBtn" id="mAiDelete" style="color:#ff8585">删除密钥</button></div>
+      <div style="font-size:12px;color:#aaa">快选会切换到 DeepSeek。测试仅发送短文本，可能产生少量费用。</div>
       </div>
     </div>
   </div>
@@ -3613,7 +3671,7 @@ def _load_heic(raw):
 
 
 def _load_raw(raw):
-    """相机 RAW：rawpy 解码，16 位输出再压到 8 位，保留更多高光细节。"""
+    """保留 RAW 解码后的 16 位 sRGB 数据。"""
     import rawpy
 
     with rawpy.imread(io.BytesIO(raw)) as rp:
@@ -3622,21 +3680,24 @@ def _load_raw(raw):
                 use_camera_wb=True,
                 no_auto_bright=False,
                 output_bps=16,
-                gamma=(2.222, 4.5),   # sRGB 标准伽马
+                gamma=(2.222, 4.5),
                 output_color=rawpy.ColorSpace.sRGB,
-                highlight_mode=2,          # 混合式高光恢复
+                highlight_mode=rawpy.HighlightMode.Blend,          # 混合式高光恢复
                 demosaic_algorithm=rawpy.DemosaicAlgorithm.AHD,
             )
         except Exception:
             # 老机型 / 特殊压缩：退回默认参数
-            rgb16 = rp.postprocess(use_camera_wb=True)
+            rgb16 = rp.postprocess(use_camera_wb=True, output_bps=16)
 
     if rgb16.dtype != np.uint16:
-        rgb8 = np.clip(rgb16, 0, 255).astype(np.uint8)
-    else:
-        # 16 位 -> 8 位（取高位，避免直接截断造成噪点）
-        rgb8 = (rgb16 >> 8).astype(np.uint8)
-    return cv2.cvtColor(rgb8, cv2.COLOR_RGB2BGR)
+        raise ValueError("解码器没有返回 16 位图像")
+    return cv2.cvtColor(rgb16, cv2.COLOR_RGB2BGR)
+
+
+def preview8(img):
+    if img.dtype == np.uint8:
+        return img
+    return cv2.convertScaleAbs(img, alpha=1/257)
 
 
 def load_image(raw, name=""):
@@ -3659,8 +3720,10 @@ def load_image(raw, name=""):
         except Exception as exc:
             raise ValueError("HEIC 解码失败：" + str(exc)[:80])
 
-    img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_ANYDEPTH)
     if img is not None:
+        if img.dtype not in (np.uint8, np.uint16):
+            raise ValueError("目前仅支持 8 位或 16 位整数图像")
         return img
 
     # 没有扩展名 / OpenCV 不认识时，再试 HEIC 和 RAW
@@ -3674,6 +3737,14 @@ def load_image(raw, name=""):
         pass
 
     raise ValueError("这张图读不了（支持 JPG/PNG/WebP/TIFF/BMP/HEIC/RAW）")
+
+
+with open(os.path.join(os.path.dirname(__file__), "coach.js"), encoding="utf8") as coach_source:
+    PAGE = PAGE.replace("/*__PHOTO_COACH__*/", coach_source.read())
+
+
+with open(os.path.join(os.path.dirname(__file__), "studio.js"), encoding="utf8") as studio_source:
+    PAGE = PAGE.replace("/*__STUDIO__*/", studio_source.read())
 
 
 def encode_jpeg(img, quality=92):
@@ -3713,6 +3784,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path == "/api/draft":
+            self._draft()
+            return
+        if path == "/api/batch":
+            self._export(batch=True)
+            return
         if path == "/api/upload":
             self._upload()
             return
@@ -3729,6 +3806,9 @@ class Handler(BaseHTTPRequestHandler):
             self._ai_settings()
             return
 
+        if path == "/api/coach":
+            self._coach()
+            return
         if path == "/api/ai-apply":
             self._ai_apply()
             return
@@ -3779,26 +3859,67 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         return json.loads(self.rfile.read(length) or b"{}")
 
+    def _draft(self):
+        try:
+            host = self.headers.get("Host", "")
+            if (self.headers.get("X-Yingye") != "draft" or
+                    host.split(":")[0] not in ("127.0.0.1", "localhost") or
+                    self.headers.get("Origin", "http://" + host) != "http://" + host):
+                raise ValueError()
+            payload = self._read_json()
+            key = payload.get("key", "")
+            if key != "favorite" and not re.fullmatch("[0-9a-f]{16}", key):
+                raise ValueError()
+            path = ai_mod._CONF.parent / "drafts" / (key + ".json")
+            op = payload.get("op")
+            value = None
+            with CACHE_LOCK:
+                if op == "read":
+                    if path.exists():
+                        value = json.loads(path.read_text("utf8"))
+                elif op == "write":
+                    record = payload["value"]
+                    if record.get("schema") != 1 or not isinstance(record.get("state"), str):
+                        raise ValueError()
+                    ai_mod._write(path, record)
+                elif op == "delete":
+                    path.unlink(missing_ok=True)
+                else:
+                    raise ValueError()
+            self._json({"ok": True, "value": value})
+        except Exception:
+            self._json({"ok": False, "error": "本机工程无法读写"})
+
     def _upload(self):
         try:
             payload = self._read_json()
             raw = base64.b64decode(payload.get("data", ""))
             img = load_image(raw, payload.get("name", ""))
             key = hashlib.sha1(raw).hexdigest()[:16]
-            CACHE[key] = img
-            _remember_meta(key, raw)
-            CACHE_ORDER.append(key)
-            while len(CACHE_ORDER) > 3:
-                CACHE.pop(CACHE_ORDER.pop(0), None)
+            with CACHE_LOCK:
+                CACHE[key] = img
+                _remember_meta(key, raw)
+                if key in CACHE_ORDER:
+                    CACHE_ORDER.remove(key)
+                CACHE_ORDER.append(key)
+                while len(CACHE_ORDER) > 1 and (len(CACHE_ORDER) > 3 or
+                        sum(frame.nbytes for frame in CACHE.values()) > 384 * 1024**2):
+                    expired = CACHE_ORDER.pop(0)
+                    CACHE.pop(expired, None)
+                    META.pop(expired, None)
 
-            self._json({"ok": True, "key": key, "width": img.shape[1], "height": img.shape[0]})
+            h, w = img.shape[:2]
+            scale = min(1, 512 / max(w, h))
+            small = cv2.resize(img, (max(1, round(w*scale)), max(1, round(h*scale))), interpolation=cv2.INTER_AREA)
+            thumb = "data:image/jpeg;base64," + base64.b64encode(encode_jpeg(preview8(small), 85)).decode()
+            self._json({"ok": True, "key": key, "width": w, "height": h, "thumbnail": thumb})
         except Exception as exc:  # noqa: BLE001
             self._json({"ok": False, "error": str(exc)})
 
     def _params_from(self, payload):
         prompt = payload.get("prompt", "")
         reason = ""
-        if payload.get("ai") and prompt.strip():
+        if payload.get("ai") and prompt.strip() and ai_mod.available():
             if prompt in AI_CACHE:
                 ai_params, reason = AI_CACHE[prompt]
             else:
@@ -3827,91 +3948,90 @@ class Handler(BaseHTTPRequestHandler):
                 merged[k] = merged.get(k, 0.0) + float(v)
         return merged, hits
 
-    def _apply_masks(self, base_img, out, masks):
-        """base_img: 未处理的原图（算区间蒙版用），out: 当前成片"""
-        if not masks:
-            return out
-
-        result = out.astype(np.float32)
-        for m in masks[:8]:                      # 最多 8 个蒙版，防止太慢
-            try:
-                mask = mask_mod.build(m, base_img)
-                if float(mask.mean()) < 1e-4:
-                    continue
-
-                # 蒙版 = 全局参数 + 蒙版自己的增量（PS 里局部调整是叠加关系）
-                params = dict(DEFAULTS)
-                for k, v in (self._current_global or {}).items():
-                    if k in DEFAULTS:
-                        params[k] = float(v)
-                for k, v in (m.get("params") or {}).items():
-                    if k in DEFAULTS and abs(float(v)) > 1e-6:
-                        params[k] = params.get(k, 0.0) + float(v)
-
-                adj = grade(base_img, params).astype(np.float32)
-
-                mc = m.get("curves") or {}
-                if mc:
-                    adj_f = adj / 255.0
-                    try:
-                        if mc.get("rgb"):
-                            adj_f = apply_curve(adj_f, mc["rgb"])
-                        for name, idx in (("r", 0), ("g", 1), ("b", 2)):
-                            if mc.get(name):
-                                adj_f = apply_curve(adj_f, mc[name], channel=idx)
-                        adj = np.clip(adj_f * 255.0, 0, 255).astype(np.float32)
-                    except Exception:
-                        pass
-
-                a = mask[..., None]
-                result = result * (1.0 - a) + adj * a
-            except Exception:
-                continue
-
-        return np.clip(result, 0, 255).astype(np.uint8)
-
-    def _render(self, img, payload, max_side):
+    def _render(self, img, payload, max_side, *, depth=8, strip_pixels=1_500_000):
         h, w = img.shape[:2]
-        work = img
         if max(h, w) > max_side:
-            sc = max_side / float(max(h, w))
-            work = cv2.resize(img, (int(w * sc), int(h * sc)), interpolation=cv2.INTER_AREA)
-
+            sc = max_side / max(h, w)
+            img = cv2.resize(img, (max(1, round(w*sc)), max(1, round(h*sc))),
+                             interpolation=cv2.INTER_AREA)
+            h, w = img.shape[:2]
         params, hits = self._params_from(payload)
-        self._current_global = dict(params)
-        out = grade(work, params)
+        ctx = render_context(img, params)
+        layers = payload.get("masks") or []
+        mode = payload.get("region")
+        proxy = preview8(img) if layers or mode in ("sky", "ground") else None
+        result = np.empty((h, w, 3), dtype=np.float32)
+        lut = payload.get("lut")
+        strength = float(payload.get("lutStrength", 1))
 
-        lut_name = payload.get("lut") or ""
-        if lut_name:
-            out = apply_lut(out, lut_name, float(payload.get("lutStrength", 1.0)))
+        def develop(settings, curves, alpha=None, local=False):
+            # Context is global. Include the support of every spatial filter.
+            shared = render_context(img, settings) if local else ctx
+            shared["gpu"] = payload.get("gpu") is True
+            rows = max(1, strip_pixels // w)
+            halo = 19
+            if settings.get("clarity"):
+                halo += int(np.ceil(4*shared["sigma"]))
+                rows = max(rows, 2*halo)
+            if any(settings.get(k, 0) > .5 for k in ("face_smooth","face_slim","face_eyes","face_nose")):
+                rows = h  # Face landmarks use full-image coordinates.
+            for start in range(0, h, rows):
+                stop = min(h, start+rows)
+                if local and not alpha[start:stop].any():
+                    continue
+                y = max(0, start-halo)
+                area = img[y:min(h,stop+halo)]
+                block = grade(area, settings, context=shared, top=y, floating=True)
+                block = finish_detail(block, settings, y, h)[start-y:stop-y]
+                if lut:
+                    block = apply_lut(block, lut, strength)
+                if alpha is not None and not local:
+                    a = alpha[start:stop, :, None]
+                    block = normalized(img[start:stop])*(1-a) + block*a
+                groups = [payload.get("curves") or {}, curves] if local else [curves]
+                for group in groups:
+                    for name, channel in (("rgb", None), ("r", 0), ("g", 1), ("b", 2)):
+                        if group.get(name):
+                            block = apply_curve(block, group[name], channel=channel)
+                target = result[start:stop]
+                if local:
+                    a = alpha[start:stop, :, None]
+                    target += (block-target)*a
+                else:
+                    target[:] = block
 
-        mode = payload.get("region", "all")
-        if mode in ("sky", "ground"):
-            mask = sky_mask(work)
-            if mode == "ground":
-                mask = 1.0 - mask
-            out = apply_region(work, out, mask)
-
-        # 曲线：先 RGB 复合，再单通道
-        curves = payload.get("curves") or {}
-        out_f = out.astype(np.float32) / 255.0
-        try:
-            if curves.get("rgb"):
-                out_f = apply_curve(out_f, curves["rgb"])
-            for name, idx in (("r", 0), ("g", 1), ("b", 2)):
-                if curves.get(name):
-                    out_f = apply_curve(out_f, curves[name], channel=idx)
-            out = np.clip(out_f * 255.0, 0, 255).astype(np.uint8)
-        except Exception:
-            pass
-
-        # 局部蒙版：每个蒙版先算出选区，再用它自己的参数渲染一遍，按蒙版混合
-        try:
-            out = self._apply_masks(work, out, payload.get("masks") or [])
-        except Exception:
-            pass
-
-        return out, params, hits
+        region = sky_mask(proxy) if mode in ("sky", "ground") else None
+        if mode == "ground":
+            region = 1-region
+        develop(params, payload.get("curves") or {}, region)
+        for layer in layers[:8]:
+            alpha = mask_mod.build(layer, proxy)
+            if not alpha.any():
+                continue
+            settings = dict(params)
+            for key, value in (layer.get("params") or {}).items():
+                if key in DEFAULTS:
+                    settings[key] = settings.get(key, 0) + float(value)
+            develop(settings, layer.get("curves") or {}, alpha, True)
+            del alpha
+        ref = payload.get("referenceLook")
+        if ref and ref.get("strength"):
+            lut = np.asarray(ref["curves"], dtype=np.float32)
+            if lut.shape != (3, 256) or not np.isfinite(lut).all():
+                raise ValueError("参考图曲线无效")
+            amount = max(0, min(1, float(ref["strength"])/100))
+            for top in range(0, h, 256):
+                for channel in range(3):
+                    x = result[top:top+256, :, channel]
+                    t = np.clip(x, 0, 1)*255
+                    idx = np.minimum(t.astype(np.int32), 254)
+                    row = lut[2-channel]
+                    mapped = row[idx] + (row[idx+1]-row[idx])*(t-idx.astype(np.float32))
+                    x += amount*(mapped-x)
+        np.clip(result, 0, 1, out=result)
+        result *= 65535 if depth == 16 else 255
+        np.rint(result, out=result)
+        return result.astype(np.uint16 if depth == 16 else np.uint8), params, hits
 
     def _auto(self):
         """按直方图给一组「自动」参数：曝光归中、对比补足、饱和度适度。"""
@@ -3923,7 +4043,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
             h, w = img.shape[:2]
-            small = cv2.resize(img, (min(320, w), int(min(320, w) * h / w)), interpolation=cv2.INTER_AREA)
+            small = cv2.resize(img, (min(320, w), max(1, int(min(320, w) * h / w))), interpolation=cv2.INTER_AREA)
+            small = preview8(small)
             gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
             hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
 
@@ -3970,17 +4091,37 @@ class Handler(BaseHTTPRequestHandler):
                     "mode": st.get("mode", "rules"),
                     "base_url": st.get("base_url", ""),
                     "model": st.get("model", ""),
-                    "has_key": bool(st.get("key")),
+                    "has_key": bool(st.get("key")), "source": st["source"],
                 })
                 return
 
+            host = self.headers.get("Host", "")
+            if (self.headers.get("X-Yingye") != "settings" or
+                    host.split(":")[0] not in ("127.0.0.1", "localhost") or
+                    self.headers.get("Origin", "http://" + host) != "http://" + host):
+                raise ValueError("请从本机打开 AI 设置")
             patch = self._read_json()
-            if patch.get("key") == "":
-                patch.pop("key", None)      # 留空 = 不修改
-            ai_mod.save_settings(patch)
-            self._json({"ok": True})
-        except Exception as exc:  # noqa: BLE001
+            message = ai_mod.configure(patch, patch.get("action", "save"))
+            if patch.get("action") != "test":
+                AI_CACHE.clear()
+            self._json({"ok": True, "message": message})
+        except ValueError as exc:
             self._json({"ok": False, "error": str(exc)[:120]})
+        except Exception:
+            self._json({"ok": False, "error": "请检查系统凭据库和配置文件写入权限"})
+
+    def _coach(self):
+        try:
+            host = self.headers.get("Host", "")
+            if (self.headers.get("X-Yingye") != "coach" or
+                    host.split(":")[0] not in ("127.0.0.1", "localhost") or
+                    self.headers.get("Origin", "http://" + host) != "http://" + host):
+                raise ValueError("请从本机使用 AI 修图")
+            self._json({"ok": True, "content": ai_mod.coach(self._read_json())})
+        except ValueError as exc:
+            self._json({"ok": False, "error": str(exc)[:100]})
+        except Exception:
+            self._json({"ok": False, "error": "连接失败，请检查模型能力和网络"})
 
     def _ai_apply(self):
         try:
@@ -3989,7 +4130,7 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 self._json({"ok": False, "error": "说一句想怎么修，比如「整体通透一点」"})
                 return
-            self._json({"ok": True, **ai_mod.analyze(text)})
+            self._json({"ok": True, **ai_mod.analyze(text, local_only=payload.get("localOnly") is True)})
         except Exception as exc:  # noqa: BLE001
             self._json({"ok": False, "error": str(exc)[:120]})
 
@@ -4033,7 +4174,7 @@ class Handler(BaseHTTPRequestHandler):
             out = []
             for m in (payload.get("masks") or [])[:8]:
                 try:
-                    mk = mask_mod.build(m, small)
+                    mk = mask_mod.build(m, preview8(small))
                     mk8 = np.clip(mk * 255, 0, 255).astype(np.uint8)
                     ok, buf = cv2.imencode(".png", mk8)
                     out.append("data:image/png;base64," + base64.b64encode(buf.tobytes()).decode())
@@ -4047,7 +4188,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             payload = self._read_json()
             name = (payload.get("name") or "").strip()
-            params, hits = parse(name)
+            films = {"暖阳负片": {"temp": 13, "tint": 4, "saturation": -9, "contrast": -8, "grain": 16, "fadeFilm": 24}, "冷杉反转片": {"temp": -8, "tint": -5, "saturation": 12, "contrast": 16, "grain": 7, "fadeFilm": 4}, "银盐灰阶": {"temp": 0, "tint": 0, "saturation": -100, "contrast": 19, "grain": 23, "fadeFilm": 15}}
+            params, hits = (films[name], [name]) if name in films else parse(name)
             self._json({"ok": True, "params": params, "hits": hits})
         except Exception as exc:  # noqa: BLE001
             self._json({"ok": False, "error": str(exc)})
@@ -4060,7 +4202,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "error": "说点什么再试"})
                 return
             if not ai_mod.available():
-                self._json({"ok": False, "error": "还没有配置 API key（D:\\dsh\\landscape\\key.txt）"})
+                self._json({"ok": False, "error": "请在 AI 设置中配置密钥"})
                 return
             if text in AI_CACHE:
                 params, reason = AI_CACHE[text]
@@ -4071,17 +4213,23 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             self._json({"ok": False, "error": str(exc)[:120]})
 
-    def _export(self):
+    def _export(self, batch=False):
         try:
             payload = self._read_json()
-            key = payload.get("key", "")
-            img = CACHE.get(key)
+            key = "" if batch else payload.get("key", "")
+            if batch:
+                raw = base64.b64decode(payload.pop("data"))
+                img = load_image(raw, payload.get("name", ""))
+                del raw
+            else:
+                img = CACHE.get(key)
             if img is None:
                 self._json({"ok": False, "error": "图片缓存失效，请重新选图"})
                 return
 
-            out, params, hits = self._render(img, payload, 100000)   # 全尺寸
             fmt = str(payload.get("format", "png")).lower()
+            depth = 16 if fmt in ("tiff16", "png16") else 8
+            out, params, hits = self._render(img, payload, max(img.shape[:2]), depth=depth)
             quality = int(payload.get("quality", 95))
 
             if fmt == "jpg":
@@ -4096,11 +4244,10 @@ class Handler(BaseHTTPRequestHandler):
                                int(cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444)]
                 ok, buf = cv2.imencode(".jpg", out, params)
                 data = buf.tobytes()
-                data = _attach_metadata(data, key)
+                data = _attach_metadata(data, key, payload.get("keepGps") is True)
                 ctype, ext = "image/jpeg", "jpg"
             elif fmt == "tiff16":
-                img16 = (out.astype(np.uint16) * 257)          # 8bit -> 16bit，无损
-                ok, buf = cv2.imencode(".tiff", img16)
+                ok, buf = cv2.imencode(".tiff", out)
                 data = buf.tobytes()
                 ctype, ext = "image/tiff", "tif"
             elif fmt == "webp":
@@ -4149,6 +4296,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8901"))
-    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"色野: http://127.0.0.1:{port}")
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"影野: http://127.0.0.1:{port}")
     server.serve_forever()

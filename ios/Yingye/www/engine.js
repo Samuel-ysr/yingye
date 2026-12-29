@@ -36,7 +36,7 @@ function hslToRgb(h, s, l) {
   return [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
 }
 
-const HUE_CENTER = { red: 0, orange: 30, yellow: 60, green: 120, aqua: 180, blue: 220, purple: 280, magenta: 320 };
+const HUE_CENTER = { red: 0, orange: 30, yellow: 60, green: 120, aqua: 180, blue: 240, purple: 300, magenta: 330 };
 
 /* ---------- 曲线 LUT ---------- */
 export function monotoneCurve(points, n) {
@@ -133,6 +133,12 @@ function applyLutPixel(lut, r, g, b) {
 /* ---------- 蒙版权重 ---------- */
 function maskWeight(mask, x, y, w, h, px) {
   const g = mask.geo || {};
+  if (mask.type === 'smart') {
+    const [r,green,b]=px;
+    const t=g.kind==='foliage'?(green-Math.max(r,b)-3)/35 :
+      .5+((.299*r+.587*green+.114*b)/255-g.cut)*(g.kind==='lights'?5:-5);
+    const v=clamp01(t);return v*v*(3-2*v);
+  }
   if (mask.type === 'linear') {
     const ang = (Number(g.angle || 0) * Math.PI) / 180;
     const cx = Number(g.x ?? 0.5) * w, cy = Number(g.y ?? 0.5) * h;
@@ -235,8 +241,28 @@ export function buildBrushAlpha(mask, cols, rows) {
 }
 
 /* ---------- 主处理 ---------- */
-export function processImage(src, w, h, p) {
-  const out = new Uint8ClampedArray(src.length);
+function lookupCurve(lut,value) {
+  if (!lut) return clamp01(value);
+  const z=clamp01(value)*(lut.length-1), i=Math.min(Math.floor(z),lut.length-2);
+  return lut[i]+(lut[i+1]-lut[i])*(z-i);
+}
+
+function tonePivot(src) {
+  const bins=new Uint32Array(1024), scale=src instanceof Uint16Array?65535:255;
+  const step=Math.max(1,Math.floor(src.length/4/160000))*4;
+  let total=0;
+  for(let i=0;i<src.length;i+=step){
+    const l=.2126*(src[i]/scale)**2.2+.7152*(src[i+1]/scale)**2.2+.0722*(src[i+2]/scale)**2.2;
+    bins[Math.round(l*1023)]++; total++;
+  }
+  for(let i=0,n=0;i<bins.length;i++){ n+=bins[i]; if(n>=total/2) return i/1023; }
+  return .18;
+}
+
+export function processImage(src, w, h, p, options={}) {
+  const out = new Float32Array(src.length);
+  const top=options.top||0, fullHeight=options.height||h;
+  const max=src instanceof Uint16Array?65535:255;
   const n = w * h;
 
   const exposure = Number(p.exposure || 0);
@@ -255,29 +281,15 @@ export function processImage(src, w, h, p) {
   const grain = Number(p.grain || 0) / 100;
   const sharpness = Number(p.sharpness || 0) / 100;
 
-  // 中位亮度当对比枢轴
-  let sum = 0;
-  for (let i = 0; i < n; i++) sum += (src[i * 4] * 0.2126 + src[i * 4 + 1] * 0.7152 + src[i * 4 + 2] * 0.0722) / 255;
-  const pivot = sum / n;
-
-  const curveLut = new Float32Array(256);
-  for (let i = 0; i < 256; i++) curveLut[i] = i / 255;
-  const curve = p.curves && p.curves.rgb;
-  if (curve && curve.length > 2) {
-    const lut = monotoneCurve(curve, 256);
-    for (let i = 0; i < 256; i++) curveLut[i] = lut[i];
+  const gain=2**exposure;
+  const pivot=contrast?Math.max(.04,Math.min(.5,(options.pivot ?? tonePivot(src))*gain)):.18;
+  function table(channel){
+    const pts=p.curves && p.curves[channel];
+    if(!pts || pts.length<2 || (pts.length===2 && pts[0][0]===0 && pts[0][1]===0 &&
+       pts[1][0]===1 && pts[1][1]===1)) return null;
+    return monotoneCurve(pts,4096);
   }
-
-  const rLut = new Float32Array(256), gLut = new Float32Array(256), bLut = new Float32Array(256);
-  for (let i = 0; i < 256; i++) { rLut[i] = curveLut[i]; gLut[i] = curveLut[i]; bLut[i] = curveLut[i]; }
-  for (const ch of ['r', 'g', 'b']) {
-    const pts = p.curves && p.curves[ch];
-    if (pts && pts.length > 2) {
-      const lut = monotoneCurve(pts, 256);
-      const tgt = ch === 'r' ? rLut : ch === 'g' ? gLut : bLut;
-      for (let i = 0; i < 256; i++) tgt[i] = lut[i];
-    }
-  }
+  const master=table('rgb'), rLut=table('r'), gLut=table('g'), bLut=table('b');
 
   const gradShSat = Number(p.grade_shadow_sat || 0) / 100;
   const gradMidSat = Number(p.grade_mid_sat || 0) / 100;
@@ -288,13 +300,9 @@ export function processImage(src, w, h, p) {
 
   const hueShift = Number(p.hue_shift || 0) / 360;
 
-  // 曝光用 LUT，省掉每像素 pow
-  const expLut = new Float32Array(256);
-  for (let i = 0; i < 256; i++) {
-    if (exposure === 0) { expLut[i] = i / 255; continue; }
-    const v = Math.pow(i / 255, 2.2) * Math.pow(2, exposure);
-    expLut[i] = Math.pow(v, 1 / 2.2);
-  }
+  const tone=contrast||highlights||shadows||whites||blacks;
+  const evFactor=gain**(1/2.2);
+  const adjust=v=>clamp01(contrast?pivot*(Math.max(v,1e-4)/pivot)**(1+contrast*.6):v)**(1/2.2);
 
   // 有没有 HSL / 分级要算
   let anyHsl = false;
@@ -307,46 +315,23 @@ export function processImage(src, w, h, p) {
 
   for (let i = 0; i < n; i++) {
     const o = i * 4;
-    let r = src[o] / 255, g = src[o + 1] / 255, b = src[o + 2] / 255;
-
-    // 1) 曝光（查表）
-    if (exposure !== 0) {
-      r = expLut[Math.round(clamp01(r) * 255)];
-      g = expLut[Math.round(clamp01(g) * 255)];
-      b = expLut[Math.round(clamp01(b) * 255)];
+    let r=src[o]/max, g=src[o+1]/max, b=src[o+2]/max;
+    let lum;
+    if(tone){
+      r=r**2.2*gain; g=g**2.2*gain; b=b**2.2*gain;
+      const l=.2126*r+.7152*g+.0722*b;
+      let factor=1+shadows*.95/(1+(l/.06)**2);
+      factor*=1+highlights*.5*clamp01((l-.25)/.75)**1.2;
+      factor*=1+whites*.35*clamp01((l-.5)/.5)**2;
+      const toe=blacks*clamp01((.3-l)/.3)**2;
+      factor*=1+Math.min(0,toe)*.6;
+      const lift=Math.max(0,toe)*.05;
+      r=adjust(r*factor+lift); g=adjust(g*factor+lift); b=adjust(b*factor+lift);
+    } else if(exposure) {
+      r=clamp01(r*evFactor); g=clamp01(g*evFactor); b=clamp01(b*evFactor);
     }
-
-    let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-
-    // 2) 对比（围绕枢轴）
-    if (contrast !== 0) {
-      const k = 1 + contrast;
-      r = (r - pivot) * k + pivot;
-      g = (g - pivot) * k + pivot;
-      b = (b - pivot) * k + pivot;
-      lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    }
-
-    // 3) 高光 / 阴影 / 白 / 黑
-    if (highlights !== 0) {
-      const wgt = Math.max(0, (lum - 0.5) / 0.5);
-      const d = highlights * wgt * 0.35;
-      r += d; g += d; b += d;
-    }
-    if (shadows !== 0) {
-      const wgt = Math.max(0, (0.5 - lum) / 0.5);
-      const d = shadows * wgt * 0.35;
-      r += d; g += d; b += d;
-    }
-    if (whites !== 0) { const d = whites * (lum > 0.75 ? 1 : 0) * 0.25; r += d; g += d; b += d; }
-    if (blacks !== 0) { const d = blacks * (lum < 0.25 ? 1 : 0) * 0.25; r += d; g += d; b += d; }
-
-    // 4) 白平衡
-    if (temp !== 0 || tint !== 0) {
-      r += temp * 0.12 + tint * 0.03;
-      b -= temp * 0.12;
-      g -= tint * 0.05;
-    }
+    r=clamp01(r*(1+.25*temp)*(1+.10*tint));
+    g=clamp01(g*(1-.18*tint)); b=clamp01(b*(1-.22*temp));
 
     // 5) 色相偏移
     if (hueShift !== 0) {
@@ -356,24 +341,16 @@ export function processImage(src, w, h, p) {
       r = c[0]; g = c[1]; b = c[2];
     }
 
-    // 6) 曲线
-    r = rLut[Math.round(clamp01(r) * 255)];
-    g = gLut[Math.round(clamp01(g) * 255)];
-    b = bLut[Math.round(clamp01(b) * 255)];
-
-    // 7) 饱和度 / 自然饱和
-    lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    if (saturation !== 0) {
-      r = lum + (r - lum) * (1 + saturation);
-      g = lum + (g - lum) * (1 + saturation);
-      b = lum + (b - lum) * (1 + saturation);
-    }
-    if (vibrance !== 0) {
-      let [hh2, ss2, ll2] = rgbToHsl(clamp01(r), clamp01(g), clamp01(b));
-      const boost = vibrance * (1 - ss2) * 0.8;
-      ss2 = clamp01(ss2 + boost);
-      const c2 = hslToRgb(hh2, ss2, ll2);
-      r = c2[0]; g = c2[1]; b = c2[2];
+    // HSV saturation, including a neutral guard for low-chroma pixels.
+    if(saturation || vibrance){
+      const hi=Math.max(r,g,b), lo=Math.min(r,g,b);
+      if(hi>lo){
+        const original=(hi-lo)/hi;
+        let sat=original*(1+saturation);
+        sat+=vibrance*(60/255)*(1-Math.min(1,sat)**1.5)*Math.min(1,sat*10);
+        const f=clamp01(sat)/original;
+        r=hi+(r-hi)*f; g=hi+(g-hi)*f; b=hi+(b-hi)*f;
+      }
     }
 
     // 8) HSL 分色（只在有 HSL 参数时计算）
@@ -384,16 +361,14 @@ export function processImage(src, w, h, p) {
       const hueDeg = hs * 360;
       const center = HUE_CENTER[hue];
       let diff = Math.abs(((hueDeg - center + 540) % 360) - 180);
-      diff = 180 - diff;
-      if (diff > 40) continue;
-      const wgt = 1 - diff / 40;
+      const wgt = Math.exp(-diff*diff/(2*36*36));
       const dh = Number(p[hue + '_hue'] || 0) / 100;
       const ds = Number(p[hue + '_sat'] || 0) / 100;
       const dl = Number(p[hue + '_lum'] || 0) / 100;
       if (dh === 0 && ds === 0 && dl === 0) continue;
-      hs = (hs + dh * 0.12 * wgt + 1) % 1;
+      hs = (hs + dh / 6 * wgt + 1) % 1;
       sat2 = clamp01(sat2 + ds * 0.5 * wgt);
-      l2 = clamp01(l2 + dl * 0.25 * wgt);
+      l2 = clamp01(l2 + dl * (60/255) * wgt);
       touched = true;
     }
     if (touched) {
@@ -431,17 +406,16 @@ export function processImage(src, w, h, p) {
 
     // 11) 暗角
     if (vignette !== 0) {
-      const x = (i % w) / w - 0.5;
-      const y = Math.floor(i / w) / h - 0.5;
-      const d = Math.sqrt(x * x + y * y) / 0.707;
-      const f = 1 - vignette * 0.6 * Math.max(0, d - 0.35) / 0.65;
-      r *= f; g *= f; b *= f;
+      const x = (i % w) / w - .5, y = (top+Math.floor(i/w))/fullHeight - .5;
+      const k=vignette*Math.min(1,2*(x*x+y*y));
+      const mult=1-(k>0 ? .7*k : -.5*k), lift=Math.max(0,-.5*k);
+      r=r*mult+lift; g=g*mult+lift; b=b*mult+lift;
     }
 
     out[o] = clamp01(r) * 255;
     out[o + 1] = clamp01(g) * 255;
     out[o + 2] = clamp01(b) * 255;
-    out[o + 3] = src[o + 3];
+    out[o + 3] = src[o + 3] * (255/max);
   }
 
   // 11.5) LUT
@@ -453,20 +427,33 @@ export function processImage(src, w, h, p) {
     }
   }
 
+  // Composite curve first, then individual channels.
+  if(master || rLut || gLut || bLut) {
+    for(let o=0;o<out.length;o+=4){
+      out[o]=255*lookupCurve(rLut,lookupCurve(master,out[o]/255));
+      out[o+1]=255*lookupCurve(gLut,lookupCurve(master,out[o+1]/255));
+      out[o+2]=255*lookupCurve(bLut,lookupCurve(master,out[o+2]/255));
+    }
+  }
+
   // 11.6) 蒙版：对选区内做额外调整（曝光/对比/饱和/色温）
   if (Array.isArray(p.masks) && p.masks.length) {
-    for (const mask of p.masks) {
+    for (const item of p.masks) {
+      const mask=item.type==="brush" && !item.alpha ? {...item,alpha:buildBrushAlpha(item)} : item;
       const mp = mask.params || {};
       const mExp = Number(mp.exposure || 0);
       const mCon = Number(mp.contrast || 0) / 100;
       const mSat = Number(mp.saturation || 0) / 100;
       const mTemp = Number(mp.temp || 0) / 100;
-      if (!mExp && !mCon && !mSat && !mTemp) continue;
+      const tintLocal=(mp.tint||0)/100, shadowsLocal=(mp.shadows||0)/100, highsLocal=(mp.highlights||0)/100;
+      if (!mExp && !mCon && !mSat && !mTemp && !tintLocal && !shadowsLocal && !highsLocal) continue;
 
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const o = (y * w + x) * 4;
-          const wt = maskWeight(mask, x, y, w, h, [out[o], out[o + 1], out[o + 2]]);
+          const px=mask.type==='smart' ? [src[o]*255/max,src[o+1]*255/max,src[o+2]*255/max] :
+            [out[o],out[o+1],out[o+2]];
+          const wt = maskWeight(mask, x, y+top, w, fullHeight, px);
           if (wt <= 0.002) continue;
           let r = out[o] / 255, g = out[o + 1] / 255, b = out[o + 2] / 255;
           let nr = r, ng = g, nb = b;
@@ -482,7 +469,13 @@ export function processImage(src, w, h, p) {
             ng = (ng - 0.5) * (1 + mCon) + 0.5;
             nb = (nb - 0.5) * (1 + mCon) + 0.5;
           }
-          if (mTemp) { nr += mTemp * 0.12; nb -= mTemp * 0.12; }
+          if (shadowsLocal || highsLocal) {
+            const l=clamp01(.299*nr+.587*ng+.114*nb);
+            const lift=1.6*l*(1-l)*(shadowsLocal*(1-l)+highsLocal*l);
+            nr+=lift; ng+=lift; nb+=lift;
+          }
+          if(tintLocal){ nr*=1+.1*tintLocal; ng*=1-.18*tintLocal; }
+          if (mTemp) { nr *= 1 + mTemp * .25; nb *= 1 - mTemp * .22; }
           if (mSat) {
             const l = 0.2126 * nr + 0.7152 * ng + 0.0722 * nb;
             nr = l + (nr - l) * (1 + mSat);
@@ -500,12 +493,42 @@ export function processImage(src, w, h, p) {
 
 
   // 12) 清晰度 / 锐化：简单的反锐化掩膜
-  if (clarity !== 0 || sharpness !== 0) {
+  const denoise=clamp01((p.denoise||0)/100);
+  if (clarity !== 0 || sharpness !== 0 || denoise) {
     const amount = clarity * 0.6 + sharpness * 0.8;
     const blurred = boxBlur(out, w, h, 2);
     for (let i = 0; i < out.length; i += 4) {
       for (let c = 0; c < 3; c++) {
-        out[i + c] = clamp01((out[i + c] / 255) + (out[i + c] - blurred[i + c]) / 255 * amount) * 255;
+        const detail=out[i+c]-blurred[i+c];
+        out[i+c]=255*clamp01((out[i+c]+detail*(amount-denoise/(1+detail*detail/400)))/255);
+      }
+    }
+  }
+
+  // Match finish_detail's chroma and luminance residuals on padded strips.
+  const noise=clamp01((p.chromaNR||0)/100), edge=clamp01((p.edgeBoost||0)/100);
+  const lens=clamp01((p.lensLight||0)/100), fade=clamp01((p.fadeFilm||0)/100);
+  if(noise || edge || lens || fade){
+    const avg=noise||edge ? boxBlur(out,w,h,1) : null;
+    for(let y=0;y<h;y++){
+      const v=(y+top+.5)*2/fullHeight-1;
+      for(let x=0;x<w;x++){
+        const i=(y*w+x)*4, u=(x+.5)*2/w-1;
+        let dy=0, smooth=0, boost=0;
+        if(avg){
+          const dr=(out[i]-avg[i])/255, dg=(out[i+1]-avg[i+1])/255, db=(out[i+2]-avg[i+2])/255;
+          dy=.299*dr+.587*dg+.114*db;
+          const chroma=Math.max(Math.abs(dr-dy),Math.abs(dg-dy),Math.abs(db-dy));
+          smooth=noise/(1+64*chroma*chroma);
+          boost=edge*dy*clamp01((Math.abs(dy)-.008)*40)/(1+100*dy*dy);
+        }
+        const gain=lens*((u*u+v*v)*.5)**2;
+        for(let c=i;c<i+3;c++){
+          let value=out[c]/255+boost;
+          if(smooth) value-=smooth*((out[c]-avg[c])/255-dy);
+          value+=gain*value*(1-value);
+          out[c]=255*clamp01(value*(1-.26*fade)+.18*fade);
+        }
       }
     }
   }
@@ -513,17 +536,33 @@ export function processImage(src, w, h, p) {
   // 13) 颗粒
   if (grain > 0.001) {
     for (let i = 0; i < out.length; i += 4) {
-      const nz = (Math.random() - 0.5) * grain * 26;
+      let seed=Math.imul((i/4+top*w)^0x1234567,0x45d9f3b);
+      seed=Math.imul(seed^(seed>>>16),0x45d9f3b);
+      const nz = ((seed>>>0)/4294967296 - .5)*grain*26;
       out[i] += nz; out[i + 1] += nz; out[i + 2] += nz;
     }
   }
 
-  return out;
+  if(p.referenceLook && p.referenceLook.strength){
+    const {curves,strength}=p.referenceLook;
+    for(let i=0;i<out.length;i+=4){
+      for(let c=0;c<3;c++){
+        const v=clamp01(out[i+c]/255);
+        out[i+c]=255*(v+(lookupCurve(curves[c],v)-v)*strength/100);
+      }
+    }
+  }
+  if(options.high){
+    const result=new Uint16Array(out.length);
+    for(let i=0;i<out.length;i++) result[i]=Math.round(clamp01(out[i]/255)*65535);
+    return result;
+  }
+  return new Uint8ClampedArray(out);
 }
 
 function boxBlur(data, w, h, radius) {
-  const tmp = new Uint8ClampedArray(data);
-  const out = new Uint8ClampedArray(data);
+  const tmp = new data.constructor(data);
+  const out = new data.constructor(data);
   const r = radius;
   const count = r * 2 + 1;
   for (let y = 0; y < h; y++) {

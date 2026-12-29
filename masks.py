@@ -103,6 +103,16 @@ def build(mask, img_bgr):
         m = linear_gradient(w, h, geo)
     elif kind == "radial":
         m = radial(w, h, geo)
+    elif kind == "smart":
+        cut = float(geo.get("cut", .5))
+        if geo.get("kind") == "foliage":
+            b, g, r = cv2.split(img_bgr)
+            m = (g.astype(np.float32) - cv2.max(r, b) - 3) / 35
+        else:
+            gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255
+            m = .5 + (gray-cut) * (5 if geo.get("kind") == "lights" else -5)
+        m = np.clip(m, 0, 1)
+        m = m*m*(3-2*m)
     elif kind == "luminance":
         m = luminance(w, h, img_bgr, geo)
     elif kind == "sky":

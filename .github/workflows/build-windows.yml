@@ -6,7 +6,7 @@ on:
       tag:
         description: "release tag"
         required: true
-        default: "v1.0.0"
+        default: "v1.2.0"
   push:
     tags:
       - "v*"
@@ -31,7 +31,7 @@ jobs:
 
       - name: Build
         run: |
-          pyinstaller --noconfirm --onedir --windowed --name "Yingye" --icon icon/icon.ico --add-data "luts;luts" --add-data "models;models" --collect-all pillow_heif --collect-all rawpy --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms desktop.py
+          pyinstaller --noconfirm --onedir --windowed --name "Yingye" --icon icon/icon.ico --add-data "luts;luts" --add-data "models;models" --add-data "coach.js;." --add-data "studio.js;." --collect-all pillow_heif --collect-all rawpy --hidden-import keyring.backends.Windows --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms desktop.py
 
       - name: Zip
         run: |

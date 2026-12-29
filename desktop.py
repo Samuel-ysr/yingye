@@ -52,6 +52,7 @@ def main():
     # 优先用系统 WebView 做原生窗口；没有就退回默认浏览器
     try:
         import webview
+        webview.settings["ALLOW_DOWNLOADS"] = True
         webview.create_window("影野", url, width=1280, height=860, min_size=(960, 640))
         webview.start()
     except Exception:

@@ -1,7 +1,9 @@
 import SwiftUI
+import Security
 import WebKit
 import Vision
 import ImageIO
+import CoreImage
 import UniformTypeIdentifiers
 import Photos
 
@@ -16,6 +18,41 @@ struct YingyeApp: App {
 
 final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     weak var webView: WKWebView?
+    private let rawQueue = DispatchQueue(label: "yingye.raw")
+    private var rawFrame: CIImage?
+    private lazy var rawContext = CIContext(options: [.cacheIntermediates: false])
+
+    // Keep the decoded source native and send only the requested scanlines.
+    private func rawRequest(_ action: String, _ payload: [String: Any]) -> [String: Any] {
+        if action == "rawClose" {
+            rawFrame = nil
+            rawContext.clearCaches()
+            return ["ok": true]
+        }
+        if action == "rawOpen" {
+            rawFrame = nil
+            guard let b64 = payload["b64"] as? String,
+                  let data = Data(base64Encoded: b64),
+                  let image = CIImage(data: data, options: [.applyOrientationProperty: true]),
+                  image.extent.width > 0, image.extent.height > 0,
+                  image.extent.width <= 65535, image.extent.height <= 65535 else { return ["ok": false] }
+            rawFrame = image
+            return ["ok": true, "width": Int(image.extent.width), "height": Int(image.extent.height)]
+        }
+        guard let image = rawFrame, let top = payload["top"] as? Int,
+              let count = payload["count"] as? Int, top >= 0, count > 0, count <= 512,
+              top <= Int(image.extent.height)-count,
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return ["ok": false] }
+        let row = Int(image.extent.width)*8
+        let rect = CGRect(x: image.extent.minX, y: image.extent.maxY-CGFloat(top+count),
+                          width: image.extent.width, height: CGFloat(count))
+        var pixels = Data(count: count*row)
+        pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            rawContext.render(image, toBitmap: buffer.baseAddress!, rowBytes: row,
+                              bounds: rect, format: .RGBA16, colorSpace: space)
+        }
+        return ["ok": true, "b64": pixels.base64EncodedString()]
+    }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any],
@@ -23,11 +60,26 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
               let id = body["id"] as? String else { return }
 
         switch action {
+        case "credential":
+            guard message.frameInfo.isMainFrame, message.webView?.url?.isFileURL == true,
+                  let payload = body["data"] as? [String: Any],
+                  let op = payload["action"] as? String else { return }
+            let value = payload["value"] as? String ?? ""
+            DispatchQueue.global(qos: .userInitiated).async {
+                self.reply(id: id, dict: Self.credential(op, value))
+            }
+        case "rawOpen", "rawRows", "rawClose":
+            guard message.frameInfo.isMainFrame, message.webView?.url?.isFileURL == true else { return }
+            let payload = body["data"] as? [String: Any] ?? [:]
+            rawQueue.async {
+                self.reply(id: id, dict: self.rawRequest(action, payload))
+            }
         case "decode":
             let payload = body["data"] as? [String: Any] ?? [:]
             let b64 = payload["b64"] as? String ?? ""
+            let fullSize = payload["fullSize"] as? Bool ?? false
             DispatchQueue.global(qos: .userInitiated).async {
-                self.reply(id: id, dict: Self.handleDecode(b64: b64))
+                self.reply(id: id, dict: Self.handleDecode(b64: b64, fullSize: fullSize))
             }
         case "save":
             let payload = body["data"] as? [String: Any] ?? [:]
@@ -46,6 +98,41 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         default:
             break
         }
+    }
+
+    static func credential(_ op: String, _ value: String) -> [String: Any] {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: Bundle.main.bundleIdentifier ?? "Yingye",
+                                    kSecAttrAccount as String: "api"]
+        switch op {
+        case "read":
+            query[kSecReturnData as String] = true
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &item)
+            if status == errSecItemNotFound { return ["ok": true] }
+            guard status == errSecSuccess, let data = item as? Data,
+                  let text = String(data: data, encoding: .utf8) else { return ["ok": false] }
+            return ["ok": true, "value": text]
+        case "write":
+            let attrs: [String: Any] = [kSecValueData as String: Data(value.utf8),
+                                        kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+            var status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+            if status == errSecItemNotFound {
+                query.merge(attrs) { _, new in new }
+                status = SecItemAdd(query as CFDictionary, nil)
+            }
+            return ["ok": status == errSecSuccess]
+        case "delete":
+            let status = SecItemDelete(query as CFDictionary)
+            return ["ok": status == errSecSuccess || status == errSecItemNotFound]
+        default: return ["ok": false]
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = action.request.url
+        decisionHandler(url?.isFileURL == true && url?.lastPathComponent == "index.html" ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -75,7 +162,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static func saveToPhotos(b64: String, mime: String) -> Bool {
         let raw = b64.contains(",") ? String(b64.split(separator: ",").last ?? "") : b64
         guard let data = Data(base64Encoded: raw, options: .ignoreUnknownCharacters),
-              let img = UIImage(data: data) else { return false }
+              !data.isEmpty else { return false }
         var done = false
         let sem = DispatchSemaphore(value: 0)
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
@@ -83,7 +170,9 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 sem.signal(); return
             }
             PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.creationRequestForAsset(from: img)
+                let options = PHAssetResourceCreationOptions()
+                options.uniformTypeIdentifier = mime == "image/png" ? UTType.png.identifier : UTType.jpeg.identifier
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: options)
             }) { ok, _ in
                 done = ok
                 sem.signal()
@@ -93,7 +182,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         return done
     }
 
-    static func handleDecode(b64: String) -> [String: Any] {
+    static func handleDecode(b64: String, fullSize: Bool) -> [String: Any] {
         guard let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) else {
             return ["ok": false, "error": "数据无效"]
         }
@@ -120,7 +209,7 @@ final class Bridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if image == nil { image = UIImage(data: data) }
         guard let img0 = image else { return ["ok": false, "error": "无法解码这个格式"] }
         let fixed = normalize(img0)
-        let img = downscale(fixed, maxSide: 2400)
+        let img = fullSize ? fixed : downscale(fixed, maxSide: 2400)
         guard let jpeg = img.jpegData(compressionQuality: 0.92) else {
             return ["ok": false, "error": "编码失败"]
         }

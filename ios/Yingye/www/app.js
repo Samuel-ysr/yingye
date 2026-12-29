@@ -4,18 +4,20 @@ import { processImage, parseCube, monotoneCurve, buildBrushAlpha } from './engin
 const P = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
-  clarity: 0, dehaze: 0, vignette: 0, grain: 0, sharpness: 0, denoise: 0,
+  clarity: 0, dehaze: 0, vignette: 0, grain: 0, sharpness: 0, denoise: 0, chromaNR:0, edgeBoost:0, lensLight:0, fadeFilm:0,
   split_teal: 0, split_magenta: 0, split_orange: 0,
   grade_shadow_hue: 220, grade_shadow_sat: 0,
   grade_mid_hue: 40, grade_mid_sat: 0,
   grade_high_hue: 45, grade_high_sat: 0,
   curves: { rgb: [[0,0],[1,1]], r: [[0,0],[1,1]], g: [[0,0],[1,1]], b: [[0,0],[1,1]] },
-  masks: [], lut: null, faceHint: null,
+  masks: [], lut: null, faceHint: null, referenceLook:null,
 };
 for (const c of ['red','orange','yellow','green','aqua','blue','purple','magenta']) {
   P[c+'_hue'] = 0; P[c+'_sat'] = 0; P[c+'_lum'] = 0;
 }
 
+const cleanSettings=JSON.stringify(P);
+let studio;
 const GROUPS = [
   ['亮度', [
     ['exposure','曝光',-1,1,0.05,2],['contrast','对比',-100,100,1,0],
@@ -32,10 +34,12 @@ const GROUPS = [
   ]],
   ['细节', [
     ['sharpness','锐化',0,100,1,0],['denoise','降噪',0,100,1,0],
+    ['chromaNR','彩噪抑制',0,100,1,0],['edgeBoost','边缘锐化',0,100,1,0],['lensLight','暗角补偿',0,100,1,0],['fadeFilm','胶片褪色',0,100,1,0],
   ]],
 ];
 
 const PRESETS = {
+  "暖阳负片": {"temp": 13, "tint": 4, "saturation": -9, "contrast": -8, "grain": 16, "fadeFilm": 24}, "冷杉反转片": {"temp": -8, "tint": -5, "saturation": 12, "contrast": 16, "grain": 7, "fadeFilm": 4}, "银盐灰阶": {"temp": 0, "tint": 0, "saturation": -100, "contrast": 19, "grain": 23, "fadeFilm": 15},
   '日系清新': { exposure: .12, contrast: -6, highlights: -8, shadows: 14, temp: -6, vibrance: 10 },
   '黄昏暖调': { exposure: .08, temp: 26, tint: 4, highlights: -10, shadows: 10, vibrance: 14 },
   '电影感':   { contrast: 14, highlights: -16, shadows: 8, saturation: -6,
@@ -60,7 +64,7 @@ const SWATCH = {
 
 /* ================= 状态 ================= */
 let imgCanvas = null, srcData = null, previewW = 0, previewH = 0;
-let fileBlob = null, fileName = '';
+let fileBlob = null;
 let activeMask = -1;
 let M = { cat: null, sub: 0 };
 let history = [], histIdx = -1;
@@ -76,7 +80,8 @@ function targetParams() {
 }
 
 function snapshot() {
-  return JSON.stringify({ P: { ...P, masks: P.masks, lut: null }, mask: activeMask });
+  return JSON.stringify({ P: { ...P, masks: P.masks, lut: null }, mask: activeMask },
+    (k,v)=>k==='_canvas'?undefined:ArrayBuffer.isView(v)?Array.from(v):v);
 }
 
 function pushHistory() {
@@ -100,7 +105,8 @@ function redo() {
 }
 function applySnapshot(s) {
   const d = JSON.parse(s);
-  Object.keys(P).forEach(k => { if (k in d.P) P[k] = d.P[k]; });
+  coach.reset();
+  Object.keys(P).forEach(k => { if (k !== "lut" && k in d.P) P[k] = d.P[k]; });
   activeMask = d.mask;
   renderPanel();
   schedule();
@@ -112,18 +118,22 @@ function syncTop() {
 }
 
 function schedule() {
+  if(studio && fileBlob) studio.changed();
   clearTimeout(liveTimer);
   liveTimer = setTimeout(render, 60);
 }
 
 function render() {
   if (!srcData) return;
-  const out = processImage(srcData.data, previewW, previewH, P);
   const cv = $('view');
   cv.width = previewW;
   cv.height = previewH;
   const ctx = cv.getContext('2d');
-  ctx.putImageData(new ImageData(out, previewW, previewH), 0, 0);
+  if(!FastPreview(ctx,srcData,P)){
+    const out = processImage(srcData.data, previewW, previewH, P);
+    ctx.putImageData(new ImageData(out, previewW, previewH), 0, 0);
+  }
+  if(studio)studio.preview(cv);
   drawMaskOverlay(ctx);
 }
 
@@ -153,7 +163,15 @@ function drawMaskOverlay(ctx) {
   ctx.strokeStyle = 'rgba(255,70,70,.85)';
   ctx.lineWidth = Math.max(2, previewW / 260);
 
-  if (mk.type === 'linear') {
+  if(mk.type==='smart'){
+    const overlay=ctx.getImageData(0,0,previewW,previewH);
+    const data=overlay.data,src=srcData.data;
+    for(let i=0;i<data.length;i+=4){
+      const wt=.48*maskWeight(mk,0,0,previewW,previewH,[src[i],src[i+1],src[i+2]]);
+      data[i]+=(255-data[i])*wt;data[i+1]*=1-wt;data[i+2]*=1-wt;
+    }
+    ctx.putImageData(overlay,0,0);
+  } else if (mk.type === 'linear') {
     const a = (Number(mk.geo.angle || 0) * Math.PI) / 180;
     const cx = Number(mk.geo.x ?? 0.5) * previewW;
     const cy = Number(mk.geo.y ?? 0.5) * previewH;
@@ -223,7 +241,7 @@ function drawMaskOverlay(ctx) {
 
 /* ================= 画笔（画布式，连贯笔迹） ================= */
 function brushCanvasFor(mk) {
-  if (mk._canvas && mk._cw === 512 && mk._ch > 0) return mk._canvas;
+  if (mk._canvas && mk._canvas.getContext && mk._cw === 512 && mk._ch > 0) return mk._canvas;
   const iw = previewW || 1;
   const ih = previewH || 1;
   const cw = 512;
@@ -403,7 +421,7 @@ function brushBind() {
 }
 
 /* ================= 载入图片 ================= */
-$('file').onchange = (e) => loadFile(e.target.files[0]);
+$('file').onchange = e => {const file=e.target.files[0];e.target.value='';loadFile(file);};
 
 const nativeBridge = (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.yingye) || null;
 const androidBridge = window.yingyeNative || null;
@@ -433,36 +451,37 @@ function fileToBase64(file) {
   });
 }
 
+async function decodePhoto(file, fullSize) {
+  try {
+    if (androidBridge && PhotoExport.rawPattern.test(file.name)) throw Error('LibRaw');
+    return await createImageBitmap(file);
+  }
+  catch (err) {
+    if (!androidBridge && !nativeBridge) throw err;
+  }
+  const b64 = await fileToBase64(file);
+  let url;
+  if (androidBridge) {
+    url = androidBridge.decodeImage(b64, fullSize);
+  } else {
+    const res = await nativeCall('decode', { b64, name: file.name, fullSize }, 60000);
+    if (res && res.ok) url = res.dataUrl;
+  }
+  if (!url) throw new Error('无法解码照片，请检查格式或可用内存');
+  return createImageBitmap(await (await fetch(url)).blob());
+}
+
+let loadSequence=0;
 async function loadFile(file) {
   if (!file) return;
-  fileBlob = file;
-  fileName = file.name;
-
-  let source = file;
-  if (nativeBridge) {
-    try {
-      const b64 = await fileToBase64(file);
-      const res = await nativeCall('decode', { b64, name: file.name }, 25000);
-      if (res && res.ok && res.dataUrl) {
-        source = await (await fetch(res.dataUrl)).blob();
-      }
-    } catch (err) {}
-  }
-
+  const seq=++loadSequence;
   let bmp;
-  try {
-    bmp = await createImageBitmap(source);
-  } catch (err) {
-    if (androidBridge) {
-      try {
-        const b64 = await fileToBase64(file);
-        const url = androidBridge.decodeImage(b64);
-        if (url) bmp = await createImageBitmap(await (await fetch(url)).blob());
-      } catch (e2) {}
-    }
-    if (!bmp) { alert('这个格式解不开：' + file.name); return; }
-  }
+  try { bmp = await decodePhoto(file, false); }
+  catch (err) { alert('无法打开：' + file.name); return; }
 
+  if(seq!==loadSequence){bmp.close();return;}
+  studio.leave();
+  if(fileBlob){Object.assign(P,JSON.parse(cleanSettings));activeMask=-1;BRUSH.on=false;BRUSH.mask=-1;BRUSH.drawing=false;}
   imgCanvas = document.createElement('canvas');
   const scale = Math.min(1, 1200 / Math.max(bmp.width, bmp.height));
   previewW = Math.round(bmp.width * scale);
@@ -471,12 +490,18 @@ async function loadFile(file) {
   imgCanvas.height = previewH;
   const ctx = imgCanvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(bmp, 0, 0, previewW, previewH);
+  bmp.close();
   srcData = ctx.getImageData(0, 0, previewW, previewH);
+  fileBlob = file;
+  coach.photo(imgCanvas);
+  exportStatus = '';
 
+  P.faceHint=null;
   // Vision 关键点
   if (nativeBridge) {
     try {
       const res = await nativeCall('face', { b64: imgCanvas.toDataURL('image/jpeg', .8) }, 8000);
+      if(seq!==loadSequence) return;
       if (res && res.ok && res.box) P.faceHint = { box: res.box, eyes: res.eyes || null };
     } catch (err) {}
   }
@@ -486,7 +511,8 @@ async function loadFile(file) {
   $('share').disabled = false;
   history = []; histIdx = -1;
   pushHistory();
-  render();
+  studio.open(file,imgCanvas);
+  renderPanel();render();
 }
 
 /* ================= 顶栏 ================= */
@@ -513,7 +539,7 @@ $('reset').onclick = () => {
   Object.keys(P).forEach(k => {
     if (typeof P[k] === 'number') P[k] = (k.startsWith('grade_') && k.endsWith('_hue')) ? P[k] : 0;
   });
-  P.masks = [];
+  P.masks = [];P.referenceLook=null;P.lut=null;coach.reset();
   P.curves = { rgb: [[0,0],[1,1]], r: [[0,0],[1,1]], g: [[0,0],[1,1]], b: [[0,0],[1,1]] };
   activeMask = -1;
   renderPanel(); schedule(); pushHistory();
@@ -704,11 +730,13 @@ function renderPanel() {
     if (activeMask >= 0) {
       const hint = document.createElement('div');
       hint.className = 'mh';
-      hint.textContent = '正在调整：蒙版 ' + (activeMask + 1) + '（只影响选区）';
+      hint.textContent = '正在调整：蒙版 ' + (activeMask + 1) + '（标有全局的参数影响整张）';
       body.appendChild(hint);
     }
     GROUPS[M.sub][1].forEach(([key,label,min,max,step,dec]) => {
-      body.appendChild(sliderRow(key, label, min, max, step, dec));
+      const local = ['exposure','contrast','temp','tint','saturation','highlights','shadows'].includes(key);
+      body.appendChild(sliderRow(key, activeMask>=0 && !local ? '全局·'+label : label,
+                                 min, max, step, dec, local ? targetParams() : P));
     });
     return;
   }
@@ -725,7 +753,7 @@ function renderPanel() {
       const c = document.createElement('div');
       c.className = 'mchip2' + (activeMask === i ? ' on' : '');
       const nm = mk.type === 'linear' ? '线性' : mk.type === 'radial' ? '径向'
-                : mk.type === 'sky' ? '天空' : '画笔';
+                : mk.type === 'sky' ? '天空' : mk.type==='smart'?mk.name:'画笔';
       c.textContent = nm + ' ' + (i + 1);
       c.onclick = () => { activeMask = i; renderPanel(); schedule(); showMaskGuide(1200); };
       chips.appendChild(c);
@@ -835,7 +863,7 @@ function renderPanel() {
     const tip = document.createElement('div');
     tip.className = 'mh';
     tip.textContent = activeMask >= 0
-      ? '当前蒙版：编辑里的滑杆只作用于这块选区'
+      ? '当前蒙版：可局部调整曝光、对比、高光、阴影、色温、色调与饱和度'
       : '当前是整张图片，编辑里的滑杆调全图';
     body.appendChild(tip);
     return;
@@ -844,11 +872,11 @@ function renderPanel() {
   if (M.cat === 'export') {
     const grid = document.createElement('div');
     grid.className = 'mgrid';
-    [['png','PNG 无损'],['jpeg','JPEG 高清']].forEach(([v,n]) => {
+    [['png','PNG 无损'],['png16','PNG 16 位'],['jpeg','JPEG 高清']].forEach(([v,n]) => {
       const b = document.createElement('button');
       b.className = 'mbtn2' + (EXPORT.kind === v ? ' primary' : '');
       b.textContent = n;
-      b.onclick = () => { EXPORT.kind = v; renderPanel(); };
+      b.onclick = () => { EXPORT.kind = v; exportStatus = ""; renderPanel(); };
       grid.appendChild(b);
     });
     body.appendChild(grid);
@@ -861,38 +889,30 @@ function renderPanel() {
     const inp = q.querySelector('input');
     const out = q.querySelector('.val');
     inp.oninput = () => { EXPORT.quality = Number(inp.value); out.textContent = inp.value; };
-    body.appendChild(q);
+    if(EXPORT.kind==='jpeg') body.appendChild(q);
 
     const go = document.createElement('button');
     go.className = 'mbtn2';
     go.style.cssText = 'width:100%;background:#ffd54a;border-color:#ffd54a;color:#111;font-weight:600';
     go.textContent = '导出这张照片';
+    go.id = 'exportGo';
+    go.disabled = exporting;
     go.onclick = () => doExport(EXPORT.kind);
     body.appendChild(go);
 
     const tip = document.createElement('div');
     tip.className = 'mh';
     tip.id = 'exportTip';
-    tip.textContent = '按原图尺寸重新计算，保存到相册';
+    tip.textContent = exportStatus || (EXPORT.kind==='png16' ?
+      '16 位 PNG · 原生 RAW 和标准 RGB 16 位 PNG 可走高精度通道，画布输入为 8 位。文件较大。':'按解码尺寸导出，不复制原图 GPS 信息');
     body.appendChild(tip);
     return;
   }
 
   if (M.cat === 'ai') {
-    const ta = document.createElement('textarea');
-    ta.id = 'aiText';
-    ta.rows = 2;
-    ta.placeholder = '说说想怎么修，比如：整体通透一点、天空更蓝';
-    ta.style.cssText = 'width:100%;padding:8px;font-size:13px;border-radius:8px;' +
-      'background:#111;border:1px solid #3a3a3a;color:#e6e6e6;resize:none;margin-bottom:8px';
-    body.appendChild(ta);
-
-    const go = document.createElement('button');
-    go.className = 'mbtn2';
-    go.style.cssText = 'width:100%;background:#ffd54a;border-color:#ffd54a;color:#111;font-weight:600';
-    go.textContent = '✦ 让 AI 修图';
-    go.onclick = () => aiApply(ta.value);
-    body.appendChild(go);
+    const root = document.createElement('div');
+    body.appendChild(root);
+    coach.mount(root);
 
     const cfg = document.createElement('button');
     cfg.className = 'mbtn2';
@@ -971,205 +991,179 @@ function limitRows() {
 function fmt(v, d) { return (Number(v) >= 0 ? '+' : '') + Number(v).toFixed(d); }
 
 /* ================= AI（本地规则） ================= */
-const AI_RULES = [
-  [/天空/, 'sky'], [/下半|地面|下面/, 'lower'], [/主体|中间/, 'center'],
-  [/通透|去灰/, 'clear'], [/电影/, 'cinema'], [/日系/, 'jp'], [/黑白/, 'bw'],
-  [/暖|黄昏/, 'warm'], [/冷|蓝/, 'cool'],
-];
-
-
-/* 把 AI 返回的 params / masks 落到引擎参数里 */
-function applyAiResult(r) {
-  let changed = 0;
-  if (r.params) {
-    Object.entries(r.params).forEach(([k, v]) => {
-      if (typeof P[k] === 'number' && typeof v === 'number') { P[k] = v; changed++; }
-    });
-  }
-  const masks = Array.isArray(r.masks) ? r.masks : [];
-  masks.forEach(m => {
-    if (!m || !m.type) return;
-    const geo = Object.assign({}, m.geo || {});
-    if (m.type === 'linear') {
-      if (geo.angle === undefined) geo.angle = 0;
-      if (geo.y === undefined) geo.y = 0.5;
-      if (geo.x === undefined) geo.x = 0.5;
-    } else if (m.type === 'radial') {
-      geo.x = geo.x === undefined ? 0.5 : geo.x;
-      geo.y = geo.y === undefined ? 0.5 : geo.y;
-      geo.rx = geo.rx === undefined ? 0.25 : geo.rx;
-      geo.ry = geo.ry === undefined ? 0.25 : geo.ry;
-      geo.feather = geo.feather === undefined ? 0.5 : geo.feather;
+const coach = PhotoCoach.create({
+  state: snapshot,
+  recall(state){applySnapshot(state);pushHistory();studio.refresh();},
+  restore: base => Object.assign(P,base.params),
+  capture: () => ({params:{...P}, masks:P.masks.slice(), active:activeMask}),
+  apply(base, params, layers, amount, commit) {
+    Object.assign(P,params);
+    if(layers.length) {
+      P.masks = base.masks.slice();
+      activeMask = base.active;
+      if(amount) for(const {zone,params} of layers) {
+        const type = {sky:'sky',lower:'linear',center:'radial'}[zone];
+        const geo = zone==='lower' ? {angle:90,x:.5,y:.6} :
+          zone==='center' ? {x:.5,y:.5,rx:.32,ry:.34,feather:.5} : {};
+        P.masks.push({type, geo, params, brushOn:false});
+        activeMask=P.masks.length-1;
+      }
+    } else {
+      activeMask=base.active;
     }
-    const params = {};
-    Object.entries(m.params || {}).forEach(([k, v]) => {
-      if (typeof v === 'number') params[k] = v;
-    });
-    P.masks.push({ type: m.type, geo, params, brushOn: false });
-    activeMask = P.masks.length - 1;
-    changed++;
-  });
-  return changed ? '' : '没有可应用的参数';
-}
-
-async function aiApply(text) {
-  const t = (text || '').trim();
-  const tip = $('aiTip');
-  if (!t) { tip.textContent = '先说一句想怎么修'; return; }
-  if (AI_CFG.mode === 'api' && AI_CFG.key) {
-    tip.textContent = 'AI 理解中…';
-    const r = await aiAsk(t);
-    if (r) {
-      const done = applyAiResult(r);
-      tip.textContent = 'AI：' + (r.reason || ('已应用' + done));
-      renderPanel(); schedule(); pushHistory();
-      return;
-    }
-    tip.textContent = 'API 调用失败，改用离线词表';
+    schedule();
+    if(commit) pushHistory();
+  },
+  async settings(){await cfgReady;return {...AI_CFG};},
+  async ask(cfg,messages){
+    if(!cfg.key) throw Error('请先在 AI 设置中填写密钥');
+    const data=await aiRequest(cfg,{model:cfg.model,messages,temperature:.3},45000);
+    return data.choices[0].message.content;
   }
-
-  const hits = [];
-  AI_RULES.forEach(([re, key]) => { if (re.test(t)) hits.push(key); });
-
-  // 强度
-  let k = 1;
-  if (/稍微|一点|淡一点/.test(t)) k = 0.6;
-  if (/很|非常|大幅|明显/.test(t)) k = 1.5;
-
-  let acted = false;
-  hits.forEach(h => {
-    if (h === 'clear') { P.dehaze += 18 * k; P.contrast += 10 * k; acted = true; }
-    if (h === 'cinema') { Object.assign(P, PRESETS['电影感']); acted = true; }
-    if (h === 'jp') { Object.assign(P, PRESETS['日系清新']); acted = true; }
-    if (h === 'bw') { P.saturation = -100; acted = true; }
-    if (h === 'warm') { P.temp = Math.min(100, P.temp + 25 * k); acted = true; }
-    if (h === 'cool') { P.temp = Math.max(-100, P.temp - 25 * k); acted = true; }
-    if (h === 'sky' || h === 'lower' || h === 'center') {
-      P.masks.push(
-        h === 'sky'
-          ? { type: 'sky', geo: {}, params: { exposure: 0.08 * k, saturation: 0.06 * k, de: 0, temp: 6 * k }, brushOn: false }
-          : { type: 'linear', geo: { angle: 0, x: .5, y: h === 'lower' ? .8 : .5 }, params: { exposure: h === 'lower' ? .12 * k : 0 }, brushOn: false }
-      );
-      activeMask = P.masks.length - 1;
-      acted = true;
-    }
-  });
-
-  if (!acted) {
-    P.exposure += 0.1 * k;
-    tip.textContent = '没听懂「' + t + '」，先轻微提亮了一下（可用词：磨皮/瘦脸/大眼/去灰/电影/日系/暖/冷/黑白/天空）';
-  } else {
-    tip.textContent = '已应用：' + hits.map(h => ({
-      smooth: '磨皮', slim: '瘦脸', eyes: '大眼', clear: '去灰通透',
-      cinema: '电影感', jp: '日系', bw: '黑白', warm: '偏暖', cool: '偏冷',
-      sky: '天空蒙版', lower: '下半蒙版', center: '中心蒙版',
-    }[h] || h)).join(' + ');
-  }
-  renderPanel(); schedule(); pushHistory();
-}
-
+});
 
 /* ================= AI 设置 ================= */
-let AI_CFG = (() => {
+let AI_CFG = {mode:'rules', base_url:'https://api.deepseek.com', model:'deepseek-flash', key:''};
+let legacyKey = false, vaultFailed = false, draftMode;
+const hasVault = !!(nativeBridge || androidBridge);
+
+async function vault(action, value = '') {
+  const result = androidBridge ? JSON.parse(androidBridge.credential(action, value))
+    : await nativeCall('credential', {action, value}, 15000);
+  if (!result || !result.ok) throw new Error('系统密钥存储不可用');
+  return result.value || '';
+}
+
+const cfgReady = (async () => {
   try {
-    return Object.assign({ mode: 'rules', base_url: 'https://api.deepseek.com',
-                           model: 'deepseek-flash', key: '' },
-                         JSON.parse(localStorage.getItem('aiCfg') || '{}'));
-  } catch (e) {
-    return { mode: 'rules', base_url: 'https://api.deepseek.com', model: 'deepseek-flash', key: '' };
-  }
+    const saved = JSON.parse(localStorage.getItem('aiCfg') || '{}');
+    Object.assign(AI_CFG, saved);
+    legacyKey = !!saved.key;
+    if (hasVault && !legacyKey) {
+      const record = JSON.parse((await vault('read')) || '{}');
+      if (record.base === AI_CFG.base_url) AI_CFG.key = record.key || '';
+    }
+  } catch (err) { vaultFailed = true; }
 })();
 
-function aiCfgSave(patch) {
-  AI_CFG = Object.assign(AI_CFG, patch);
-  localStorage.setItem('aiCfg', JSON.stringify(AI_CFG));
+function checkedBase(value) {
+  const base = value.trim().replace(/\/+$/, '');
+  const u = new URL(base);
+  if (u.username || u.password || u.search || u.hash || /[\\\s]/.test(base) ||
+      !(u.protocol === 'https:' || (u.protocol === 'http:' &&
+        ['127.0.0.1','localhost','[::1]'].includes(u.hostname)))) {
+    throw new Error('请使用 HTTPS 接口或本机回环地址');
+  }
+  return base;
 }
 
-function aiCfgOpen() {
-  $('aiCfg').classList.add('show');
-  aiCfgFill();
+async function aiRequest(cfg, body, timeout) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(checkedBase(cfg.base_url) + '/chat/completions', {
+      method:'POST', redirect:'error', signal:controller.signal,
+      headers:{'Content-Type':'application/json', Authorization:'Bearer ' + cfg.key},
+      body:JSON.stringify(body)
+    });
+    if (!res.ok) throw new Error(({401:'密钥无效',402:'余额不足',403:'无访问权限',
+      404:'接口或模型不存在',429:'请求过于频繁或额度不足'})[res.status] || 'HTTP ' + res.status);
+    const data = await res.json();
+    if (!data.choices || !data.choices.length) throw new Error('接口响应不兼容');
+    return data;
+  } catch (err) {
+    if (err.name === 'AbortError') throw new Error('连接超时');
+    if (err instanceof TypeError) throw new Error('请检查接口地址、网络和跨域权限');
+    throw err;
+  } finally { clearTimeout(timer); }
 }
 
-function aiCfgFill() {
-  const isApi = AI_CFG.mode === 'api';
-  $('aiModeRules').classList.toggle('on', !isApi);
-  $('aiModeApi').classList.toggle('on', isApi);
-  $('aiApiFields').style.display = isApi ? '' : 'none';
-  $('aiBase').value = AI_CFG.base_url || '';
-  $('aiModel').value = AI_CFG.model || '';
+function chooseMode(mode) {
+  draftMode = mode;
+  $('aiModeRules').classList.toggle('on', mode !== 'api');
+  $('aiModeApi').classList.toggle('on', mode === 'api');
+  $('aiApiFields').style.display = mode === 'api' ? '' : 'none';
+}
+
+async function aiCfgOpen() {
+  await cfgReady;
+  chooseMode(AI_CFG.mode);
+  delete $('aiDelete').dataset.confirm;
+  $('aiDelete').textContent = '删除密钥';
+  $('aiBase').value = AI_CFG.base_url;
+  $('aiModel').value = AI_CFG.model;
   $('aiKey').value = '';
+  $('aiKeyHint').textContent = vaultFailed ? '无法读取设置，请检查存储权限' :
+    legacyKey ? (hasVault ? '旧密钥将于保存后迁入系统安全存储' : '保存后清除旧明文，刷新需重填') :
+    !hasVault ? '网页仅在当前页面记住密钥，刷新需重填' :
+    AI_CFG.key ? '已安全保存，留空不修改' : '尚未配置密钥';
+  $('aiCfg').classList.add('show');
 }
 
 function aiCfgBind() {
-  $('aiModeRules').onclick = () => { AI_CFG.mode = 'rules'; aiCfgFill(); };
-  $('aiModeApi').onclick = () => { AI_CFG.mode = 'api'; aiCfgFill(); };
-  $('aiCfgDone').onclick = () => {
-    const key = $('aiKey').value.trim();
-    aiCfgSave({
-      mode: AI_CFG.mode,
-      base_url: $('aiBase').value.trim(),
-      model: $('aiModel').value.trim(),
-      key: key || AI_CFG.key,
-    });
-    $('aiCfg').classList.remove('show');
-    renderPanel();
+  const close = () => { $('aiKey').value = ''; $('aiCfg').classList.remove('show'); };
+  $('aiCancel').onclick = close;
+  $('aiModeRules').onclick = () => chooseMode('rules');
+  $('aiModeApi').onclick = () => chooseMode('api');
+  for (const name of ['Flash','Pro']) $('ai'+name).onclick = () => {
+    $('aiBase').value = 'https://api.deepseek.com';
+    $('aiModel').value = name === 'Flash' ? 'deepseek-flash' : 'deepseek-v4-pro';
   };
-}
-
-
-const SYS_PROMPT = [
-  '你是专业照片调色助手。用户用中文描述需求，你输出 JSON，不要解释。',
-  '格式：{"params":{...},"masks":[{"type":"linear|radial|sky","geo":{...},"params":{...}}],"reason":"一句话"}',
-  'params 可用键（数值，没提到就不要写）：',
-  'exposure(-1~1), contrast(-100~100), highlights, shadows, whites, blacks,',
-  'temp(-100~100), tint, vibrance, saturation, clarity, dehaze, vignette(0~100), grain(0~100),',
-  'sharpness(0~100), denoise(0~100), ',
-  'split_teal(0~100), split_magenta(0~100), split_orange(0~100),',
-  'grade_shadow_hue(0~360), grade_shadow_sat(0~100), grade_mid_hue, grade_mid_sat, grade_high_hue, grade_high_sat,',
-  'red_hue/red_sat/red_lum 等 8 个颜色（red,orange,yellow,green,aqua,blue,purple,magenta，取值 -100~100）。',
-  'masks 只用于局部：',
-  'type=sky 表示天空（不用 geo）；type=linear 需要 geo {angle:0,y:0.5}，y=0 是画面上方；',
-  'type=radial 需要 geo {x,y,rx,ry,feather}，x/y 是 0~1 的相对位置。',
-  '每个 mask 的 params 用同样的键，表示只在该区域生效。',
-  '整张图统一调整时不要给 masks。reason 用中文简短说明。',
-].join(' ');
-
-/* 调大模型；失败返回 null */
-async function aiAsk(text) {
-  if (!AI_CFG.key) return null;
-  const base = (AI_CFG.base_url || '').replace(/\/+$/, '');
-  const url = base + '/chat/completions';
-  const body = {
-    model: AI_CFG.model || 'deepseek-flash',
-    messages: [
-      { role: 'system', content: SYS_PROMPT },
-      { role: 'user', content: text },
-    ],
-    temperature: 0.3,
-  };
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + AI_CFG.key },
-      body: JSON.stringify(body),
-    });
-    const d = await res.json();
-    const content = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
-    if (!content) return null;
-    const m = content.match(/\{[\s\S]*\}/);
-    return m ? JSON.parse(m[0]) : null;
-  } catch (e) {
-    return null;
+  async function submit(action) {
+    const del = action === 'delete';
+    if (del && !$('aiDelete').dataset.confirm) {
+      const btn = $('aiDelete');
+      btn.dataset.confirm = '1';
+      btn.textContent = '再次点击删除并离线';
+      setTimeout(() => { delete btn.dataset.confirm; btn.textContent = '删除密钥'; }, 4000);
+      return;
+    }
+    const buttons = ['aiCfgDone','aiTest','aiDelete','aiCancel'];
+    buttons.forEach(id => $(id).disabled = true);
+    const hint = $('aiKeyHint');
+    try {
+      const base_url = del ? AI_CFG.base_url : checkedBase($('aiBase').value);
+      const model = del ? AI_CFG.model : $('aiModel').value.trim();
+      const mode = del ? 'rules' : draftMode;
+      const typed = $('aiKey').value.trim();
+      if (!del && !typed && AI_CFG.key && base_url !== AI_CFG.base_url.replace(/\/+$/, ''))
+        throw new Error('更换接口请重新输入密钥或先删除旧密钥');
+      const key = del ? '' : typed || AI_CFG.key;
+      if (!del && !model) throw new Error('请填写模型名');
+      if (!key && (action === 'test' || mode === 'api')) throw new Error('请输入 API Key');
+      if (action === 'test') {
+        hint.textContent = '正在测试…';
+        await aiRequest({base_url,key}, {model, messages:[{role:'user', content:'Reply OK'}],max_tokens:32}, 15000);
+        hint.textContent = '连接成功 · ' + model;
+        return;
+      }
+      if (hasVault && del) await vault('delete');
+      if (hasVault && key) {
+        const record = JSON.stringify({base:base_url,key});
+        await vault('write', record);
+        if (await vault('read') !== record) throw new Error('密钥验证失败，未清理旧设置');
+      }
+      localStorage.setItem('aiCfg', JSON.stringify({mode, base_url, model}));
+      legacyKey = vaultFailed = false;
+      AI_CFG = {mode,base_url,model,key};
+      coach.modeChanged();
+      close(); renderPanel();
+    } catch (err) {
+      hint.textContent = err.message;
+      if (draftMode === 'rules') chooseMode('api');
+    } finally { buttons.forEach(id => $(id).disabled = false); }
   }
+  $('aiTest').onclick = () => submit('test');
+  $('aiDelete').onclick = () => submit('delete');
+  $('aiCfgDone').onclick = () => submit('save');
 }
-
 
 /* ================= 改动标记 ================= */
 const GROUPS_KEYS = {
   light: ['exposure','contrast','highlights','shadows','whites','blacks'],
   color: ['temp','tint','vibrance','saturation'],
   effect: ['clarity','dehaze','vignette','grain','split_teal','split_magenta','split_orange'],
-  detail: ['sharpness','denoise'],
+  detail: ['sharpness','denoise','chromaNR','edgeBoost','lensLight','fadeFilm'],
 };
 
 function groupDirty() {
@@ -1515,53 +1509,56 @@ function mixBind() {
 /* ================= 导出 ================= */
 const EXPORT = { kind: 'jpeg', quality: 95 };
 
+let exporting = false, exportStatus = '';
+function reportExport(message) {
+  exportStatus = message;
+  if ($('exportTip')) $('exportTip').textContent = message;
+  if ($('exportGo')) $('exportGo').disabled = exporting;
+}
+
 async function doExport(kind) {
-  if (!fileBlob) return;
-
-  let bmp;
-  try { bmp = await createImageBitmap(fileBlob); }
-  catch (err) { return; }
-
-  const w = bmp.width, h = bmp.height;
-  const cv = document.createElement('canvas');
-  cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(bmp, 0, 0);
-  const data = ctx.getImageData(0, 0, w, h);
-
-  // 预览坐标下的关键点按比例放大
-  const out = processImage(data.data, w, h, P);
-  ctx.putImageData(new ImageData(out, w, h), 0, 0);
-
-  const mime = kind === 'png' ? 'image/png' : 'image/jpeg';
-  const dataUrl = cv.toDataURL(mime, EXPORT.quality / 100);
-  const b64 = dataUrl.split(',')[1];
-
-  if (androidBridge) {
-    const ok = androidBridge.saveImage(b64, mime);
-    const tip = $('exportTip');
-    if (tip) tip.textContent = ok ? '已保存到相册' : '保存失败，请检查相册权限';
-    return;
-  }
-
-  if (nativeBridge) {
-    let original = '';
-    try {
-      if (fileBlob && fileBlob.size < 15 * 1024 * 1024) {
-        original = await fileToBase64(fileBlob);
+  if (!fileBlob || exporting) return;
+  exporting = true;
+  const file = fileBlob, quality = EXPORT.quality;
+  const mime = kind === 'jpeg' ? 'image/jpeg' : 'image/png';
+  let src;
+  try {
+    const settings={...JSON.parse(snapshot()).P,lut:P.lut};
+    const pivot=settings.contrast? tonePivot(srcData.data):.18;
+    reportExport('正在读取原图…');
+    src=await PhotoExport.sourceFor(file);
+    const dimensions=src.width+' × '+src.height+' · '+src.depth+' 位输入 → '+(kind==='png16'?16:8)+' 位';
+    const blob=await PhotoExport.encode(src,kind,quality,settings,pivot,
+      msg=>{if(file===fileBlob) reportExport(msg);},()=>file===fileBlob);
+    await src.close(); src=null;
+    if(file!==fileBlob) return;
+    if (androidBridge || nativeBridge) {
+      const b64 = await fileToBase64(blob);
+      if (file !== fileBlob) return;
+      let ok;
+      if (androidBridge) ok = androidBridge.saveImage(b64, mime);
+      else {
+        const response = await nativeCall('save', { b64, mime }, 40000);
+        ok = response && response.ok;
       }
-    } catch (e) {}
-    const res = await nativeCall('save', { b64, mime, original }, 40000);
-    const tip = $('exportTip');
-    if (tip) tip.textContent = (res && res.ok) ? '已保存到相册（保留拍摄信息）' : '保存失败，请检查相册权限';
-    return;
+      if (!ok) throw new Error('请检查相册权限和剩余空间');
+      if (file === fileBlob) reportExport('已保存到相册 · ' + dimensions);
+    } else {
+      const a = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      a.href = url;
+      a.download = (file.name || 'yingye').replace(/\.[^.]+$/, '') + '_graded.' + (kind === 'jpeg' ? 'jpg' : 'png');
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      reportExport('已请求下载 · ' + dimensions);
+    }
+  } catch (err) {
+    if (file === fileBlob) reportExport('导出失败：' + err.message);
+  } finally {
+    if(src) { try { await src.close(); } catch (_) {} }
+    exporting = false;
+    if ($('exportGo')) $('exportGo').disabled = false;
   }
-
-  // 浏览器兜底
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = (fileName || 'yingye').replace(/\.[^.]+$/, '') + (kind === 'png' ? '.png' : '.jpg');
-  a.click();
 }
 
 /* ================= LUT ================= */
@@ -1574,6 +1571,56 @@ $('lutFile').onchange = async (e) => {
 };
 
 /* ================= 启动 ================= */
+studio=Studio.create({
+  drop:loadFile,
+  album:!!(androidBridge || nativeBridge),
+  look:()=>P.referenceLook,
+  setLook(ref,commit){P.referenceLook=ref;schedule();if(commit)pushHistory();},
+  snapshot(){
+    const d=JSON.parse(snapshot());delete d.P.faceHint;
+    if(P.lut)d.P.lut={size:P.lut.size,table:Array.from(P.lut.table)};
+    return JSON.stringify(d);
+  },
+  restore(state){
+    const d=JSON.parse(state);
+    P.lut=d.P.lut?{size:d.P.lut.size,table:new Float32Array(d.P.lut.table)}:null;
+    applySnapshot(state);pushHistory();
+  },
+  add(m){
+    if(P.masks.length>=8)return false;
+    P.masks.push(m);activeMask=P.masks.length-1;
+    renderPanel();schedule();pushHistory();return true;
+  },
+  batch(include,kind){
+    if(exporting)throw Error('请等待当前照片导出完成');
+    const settings={...JSON.parse(snapshot()).P,lut:P.lut,faceHint:null};
+    if(!include)settings.masks=[];
+    return async file=>{
+      if(exporting)throw Error('另一张照片正在导出');
+      exporting=true;
+      let src;
+      try{
+        let pivot=.18;
+        if(settings.contrast){
+          const preview=await decodePhoto(file,false);
+          try{ pivot=tonePivot(Studio.sample(preview).data); }finally{preview.close();}
+        }
+        src=await PhotoExport.sourceFor(file);
+        const blob=await PhotoExport.encode(src,kind,95,settings,pivot,()=>{},()=>true);
+        await src.close();src=null;
+        if(androidBridge || nativeBridge){
+          const b64=await fileToBase64(blob),mime=kind==='jpeg'?'image/jpeg':'image/png';
+          const response=androidBridge?{ok:androidBridge.saveImage(b64,mime)}:await nativeCall('save',{b64,mime},40000);
+          if(!response || !response.ok) throw Error('无法写入相册');
+        }
+        return blob;
+      }finally{
+        if(src){try{await src.close();}catch(_){}}
+        exporting=false;
+      }
+    };
+  }
+});
 curveBind();
 gradeBind();
 mixBind();

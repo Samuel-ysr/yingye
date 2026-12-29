@@ -9,50 +9,44 @@ object RawDecoder {
         System.loadLibrary("yinge")
     }
 
-    /** 返回 8 字节头（宽高）+ RGB 数据；失败返回 null */
     private external fun decodeRaw(data: ByteArray): ByteArray?
 
-    /** 解码 RAW 为 JPEG 字节；失败返回 null */
-    fun decodeToJpeg(data: ByteArray, maxSide: Int = 2400): ByteArray? {
-        val raw = try {
-            decodeRaw(data)
-        } catch (e: Throwable) {
-            null
-        } ?: return null
+    class Frame(val data: ByteArray, val width: Int, val height: Int)
 
+    fun decode(data: ByteArray): Frame? {
+        val raw = decodeRaw(data) ?: return null
         if (raw.size < 8) return null
-        val w = (raw[0].toInt() and 0xFF) or ((raw[1].toInt() and 0xFF) shl 8) or
-                ((raw[2].toInt() and 0xFF) shl 16) or ((raw[3].toInt() and 0xFF) shl 24)
-        val h = (raw[4].toInt() and 0xFF) or ((raw[5].toInt() and 0xFF) shl 8) or
-                ((raw[6].toInt() and 0xFF) shl 16) or ((raw[7].toInt() and 0xFF) shl 24)
-        if (w <= 0 || h <= 0) return null
+        val header = java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val w = header.int
+        val h = header.int
+        if (w <= 0 || h <= 0 || 8L + w.toLong()*h*6 != raw.size.toLong()) return null
+        return Frame(raw, w, h)
+    }
 
-        val pixels = IntArray(w * h)
-        var o = 8
-        for (i in 0 until w * h) {
-            val r = raw[o].toInt() and 0xFF
-            val g = raw[o + 1].toInt() and 0xFF
-            val b = raw[o + 2].toInt() and 0xFF
-            pixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-            o += 3
+    // Only the interactive preview goes through JPEG.
+    fun decodeToJpeg(data: ByteArray, maxSide: Int = 2400): ByteArray? {
+        val frame = decode(data) ?: return null
+        val scale = minOf(1.0, maxSide.toDouble() / maxOf(frame.width, frame.height))
+        val w = maxOf(1, (frame.width * scale).toInt())
+        val h = maxOf(1, (frame.height * scale).toInt())
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        try {
+            val row = IntArray(w)
+            val raw = frame.data
+            for (y in 0 until h) {
+                val start = (y / scale).toInt() * frame.width
+                for (x in 0 until w) {
+                    val o = 8 + (start + (x / scale).toInt()) * 6
+                    row[x] = android.graphics.Color.rgb(raw[o+1].toInt() and 255,
+                        raw[o+3].toInt() and 255, raw[o+5].toInt() and 255)
+                }
+                bmp.setPixels(row, 0, w, 0, y, w, 1)
+            }
+            val stream = ByteArrayOutputStream()
+            if (!bmp.compress(Bitmap.CompressFormat.JPEG, 94, stream)) return null
+            return stream.toByteArray()
+        } finally {
+            bmp.recycle()
         }
-
-        var bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-
-        val side = maxOf(w, h)
-        if (side > maxSide) {
-            val scale = maxSide.toFloat() / side
-            val nw = (w * scale).toInt().coerceAtLeast(1)
-            val nh = (h * scale).toInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true)
-            if (scaled != bmp) bmp.recycle()
-            bmp = scaled
-        }
-
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
-        bmp.recycle()
-        return out.toByteArray()
     }
 }

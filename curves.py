@@ -77,53 +77,10 @@ def apply_curve(img, points, channel=None):
     xs = [p[0] for p in points]
     ys = [p[1] for p in points]
     lut = _monotone_curve(xs, ys, n=1024).astype(np.float32)
-    slope = np.gradient(lut).astype(np.float32)
-
-    # 平缓曲线走快路径：直接 8bit 查表，十几毫秒
-    if float(np.max(slope)) <= 1.15:
-        grid1024 = np.linspace(0.0, 1.0, 1024, dtype=np.float32)
-        lut8 = np.clip(np.interp(np.linspace(0, 1, 256, dtype=np.float32), grid1024, lut) * 255.0,
-                       0, 255).astype(np.uint8)
-        u8 = np.clip(img * 255.0, 0, 255).astype(np.uint8)
-        idxs = [2 - channel] if channel is not None else [0, 1, 2]
-        out8 = u8.copy()
-        for i in idxs:
-            out8[..., i] = np.take(lut8, u8[..., i])
-        return out8.astype(np.float32) / 255.0
-
-    # 陡峭曲线：低分辨率估噪声强度，再放大
-    h, w = img.shape[:2]
-    scale = 0.25 if max(h, w) > 900 else 1.0
-    if scale < 1.0:
-        small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    else:
-        small = img
-    gray = (0.114 * small[..., 0] + 0.587 * small[..., 1] + 0.299 * small[..., 2]).astype(np.float32)
-    mean = cv2.blur(gray, (7, 7))
-    sq = cv2.blur(gray * gray, (7, 7))
-    std = np.sqrt(np.maximum(sq - mean * mean, 0))
-    if scale < 1.0:
-        std = cv2.resize(std, (w, h), interpolation=cv2.INTER_LINEAR)
-
-    def map_channel(vals):
-        v = np.clip(vals, 0, 1)
-        pos = v * 1023.0
-        i0 = pos.astype(np.int32)
-        np.clip(i0, 0, 1022, out=i0)
-        f = pos - i0
-        i1 = i0 + 1
-        mapped = lut[i0] * (1.0 - f) + lut[i1] * f
-        sl = slope[i0] * (1.0 - f) + slope[i1] * f
-        wgt = 1.0 / (1.0 + 7.0 * std * np.clip(sl - 1.0, 0, 3))
-        return v + (mapped - v) * wgt
-
-    if channel is None:
-        out = np.empty_like(img)
-        for i in range(3):
-            out[..., i] = map_channel(img[..., i])
-        return out.astype(np.float32)
-
+    # Interpolate between knots without reducing the input to an 8-bit index.
     out = img.copy()
-    idx = 2 - channel
-    out[..., idx] = map_channel(out[..., idx])
-    return out.astype(np.float32)
+    for i in ([2-channel] if channel is not None else range(3)):
+        pos = np.clip(img[..., i], 0, 1) * (len(lut)-1)
+        lo = np.minimum(pos.astype(np.int32), len(lut)-2)
+        out[..., i] = lut[lo] + (lut[lo+1]-lut[lo]) * (pos-lo.astype(np.float32))
+    return out
